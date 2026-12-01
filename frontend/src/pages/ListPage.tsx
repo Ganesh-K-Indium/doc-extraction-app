@@ -84,7 +84,7 @@ export default function ListPage() {
         let last = '';
         for (let i = 0; i < files.length; i++) {
             setBusy(files.length > 1 ? `Uploading ${i + 1} of ${files.length}` : 'Uploading');
-            try { last = (await api.upload(wid, files[i], choice, readRest && choice !== 'discover', scanReading, readFigures && llm)).id; }
+            try { last = (await api.upload(wid, files[i], choice, readRest && choice !== 'discover' && types.length > 0 && llm, scanReading, readFigures && llm)).id; }
             catch (e) { failed.push(`${files[i].name}: ${(e as Error).message}`); }
         }
         setBusy(''); if (input.current) input.current.value = '';
@@ -197,10 +197,10 @@ export default function ListPage() {
                             <option value="accuracy">Accuracy: vision models</option>
                         </select>
                     </label>
-                    {choice !== 'discover' && (
+                    {choice !== 'discover' && types.length > 0 && llm && (       // only a saved document type leaves anything uncovered
                         <label className="intake__rest">
                             <input type="checkbox" checked={readRest} onChange={e => setReadRest(e.target.checked)} />
-                            <span>Also structure the text around the form <span className="muted">(only for pages that match a template; extra model calls)</span></span>
+                            <span>Also extract what the template doesn&rsquo;t cover <span className="muted">(notes, extra tables or boxes beside its fields; extra model calls)</span></span>
                         </label>)}
                     <label className="intake__rest">
                         <input type="checkbox" checked={readFigures && llm} disabled={!llm}
