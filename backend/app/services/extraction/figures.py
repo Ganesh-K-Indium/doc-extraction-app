@@ -166,6 +166,62 @@ def _ruled(draws: List[Any], b: BBox) -> bool:
     return shapes <= 0.15 * max(1, straight) and ((horizontal >= 4 and vertical >= 3) or boxes >= 6 or straight >= 12)
 
 
+PLOT_SEGMENTS = 6         # a path of this many slanted segments is a plotted series (a line chart), never a table rule
+PLOT_GAP = 30.0           # plotted marks this close belong to one chart (two series of one chart overlap; two charts sit further apart)
+
+
+def _plot_regions(draws: List[Any], b: BBox) -> List[BBox]:
+    """The charts inside a region that is mostly something else (a report page whose table shading and rules join everything into
+    one drawing). Only a chart draws curves (pie slices, smooth series) or long runs of slanted segments (a line series); table rules,
+    borders and shading run straight across or down. Those marks are grouped, one region per chart; its axis labels, title and legend
+    are added afterwards by _plot_labels."""
+    inside = lambda r: b[0] - 2 <= r.x0 and r.x1 <= b[2] + 2 and b[1] - 2 <= r.y0 and r.y1 <= b[3] + 2        # noqa: E731
+    marks: List[Dict[str, Any]] = []
+    for d in draws:
+        r = d.get("rect")
+        if r is None or not inside(r):
+            continue
+        items = d["items"]
+        curves = sum(1 for it in items if it[0] in ("c", "qu"))
+        slanted = sum(1 for it in items if it[0] == "l" and abs(it[1].x - it[2].x) >= 0.5 and abs(it[1].y - it[2].y) >= 0.5)
+        if curves or slanted >= PLOT_SEGMENTS:
+            marks.append({"bbox": [r.x0, r.y0, r.x1, r.y1], "source": "vector"})
+    return [g["bbox"] for g in _merge(marks, PLOT_GAP)]
+
+
+PLOT_REACH_X = 55.0       # a chart's tick labels, axis titles and pie labels sit this far beside its marks or closer...
+PLOT_REACH_Y = 26.0       # ...and its title and the years along its axis this far above or below
+BOX_MIN_W, BOX_MIN_H = 40.0, 10.0   # a drawn rectangle this big, clear of the chart, is a table cell, a row band or a panel of its own
+
+
+def _plot_labels(page: Any, b: BBox, others: List[BBox], tables: List[BBox], boxes: List[BBox]) -> Tuple[BBox, List[str]]:
+    """The words that belong to a chart found by _plot_regions: short text close beside it, that is not in a table and not nearer
+    another chart, and not inside a drawn box clear of the chart (a cell of the table beside it). The charts of a report
+    sit close together, so each word goes to the nearest one."""
+    reach = (b[0] - PLOT_REACH_X, b[1] - PLOT_REACH_Y, b[2] + PLOT_REACH_X, b[3] + PLOT_REACH_Y)
+    lines: Dict[Tuple[int, int], List[Any]] = {}
+    for w in page.get_text("words", clip=reach):
+        if w[4].strip():
+            lines.setdefault((w[5], w[6]), []).append(w)
+    box, words = list(b), []
+    for ws in lines.values():
+        text = " ".join(w[4] for w in ws)
+        if len(text) > LABEL_CHARS:
+            continue                                                   # a sentence of the page, not a label
+        for w in ws:
+            c = [(w[0] + w[2]) / 2, (w[1] + w[3]) / 2]
+            dot = [c[0], c[1], c[0], c[1]]
+            if any(t[0] <= c[0] <= t[2] and t[1] <= c[1] <= t[3] for t in tables):
+                continue
+            if any(x[0] <= c[0] <= x[2] and x[1] <= c[1] <= x[3] and overlap(x, b) == 0 for x in boxes):
+                continue                                               # in a table's cell, a band or a panel of its own
+            if any(_gap(dot, o) < _gap(dot, b) for o in others):
+                continue
+            words.append(w[4])
+            box = _union(box, [w[0], w[1], w[2], w[3]])
+    return box, words
+
+
 def _drawn(draws: List[Any], b: BBox) -> int:
     """How many pieces (lines, rectangles, curves) are drawn inside `b`: a boxed note has a border and little else."""
     n = 0
@@ -310,11 +366,21 @@ def find_digital(path: str, page_num: int, tables: Optional[List[Dict[str, Any]]
                 if _icon_field(page, b):
                     continue                                          # a grid of small separate icons or bullets, not a drawing
             if _area(b) / (w * h) >= PAGE_SHARE and len(page.get_text("words", clip=tuple(b))) >= PAGE_WORDS:
+                # The page's own content: on a report page the table shading and rules join everything into one cluster. Charts
+                # inside it are still found, from what only a chart draws (see _plot_regions).
+                kept.extend({"bbox": p, "source": "vector", "plot": True} for p in _plot_regions(draws, b))          # sized once labelled, below
                 continue
             kept.append(f)
+        plots = [g["bbox"] for g in kept if g.get("plot")]
+        boxes = [[r.x0, r.y0, r.x1, r.y1] for d in draws for it in d["items"] if it[0] == "re"
+                 for r in (it[1],) if r.width >= BOX_MIN_W and r.height >= BOX_MIN_H]
         for f in _attach_satellites(kept, small):
             b = f["bbox"]
-            if f["source"] == "vector":
+            if f.pop("plot", False):
+                b, words = _plot_labels(page, b, [o for o in plots if o is not f["bbox"]], table_boxes, boxes)
+                if not _keep(b, w, h):
+                    continue                                          # a stray curve (a rounded corner, a flourish), not a chart
+            elif f["source"] == "vector":
                 grown, words = _with_labels(page, b, draws)
                 grown = [max(0.0, grown[0]), max(0.0, grown[1]), min(w, grown[2]), min(h, grown[3])]
                 # growing to take in the labels must not run into the figure beside it
@@ -656,18 +722,39 @@ def _numbers(text: str) -> List[str]:
     return [m.replace(",", "").replace("−", "-").replace("–", "-") for m in _NUM.findall(str(text))]
 
 
+def _scales(numbers: List[str]) -> set:
+    """The numbers that make up an axis scale: three or more evenly spaced values (119, 121, 123 ... or 1980, 1984, 1988 ...). Those
+    are printed on a chart but are not its data, so a point read as 121 against such an axis was still read from the geometry."""
+    vals = sorted({float(n) for n in numbers if re.fullmatch(r"-?\d+(?:\.\d+)?", n)})
+    out: set = set()
+    i = 0
+    while i < len(vals) - 2:
+        step, j = vals[i + 1] - vals[i], i + 1
+        while j + 1 < len(vals) and abs((vals[j + 1] - vals[j]) - step) <= 1e-6 * max(1.0, abs(step)):
+            j += 1
+        if j - i >= 2 and step > 0:
+            out.update(vals[i:j + 1])
+            i = j
+        else:
+            i += 1
+    return {n for n in numbers if re.fullmatch(r"-?\d+(?:\.\d+)?", n) and float(n) in out}
+
+
 def check_printed(reading: Dict[str, Any], labels: List[str]) -> Dict[str, Any]:
-    """Settle which chart values were written on the figure and which were estimated. The model claims "printed"; the labels found by
-    code decide. A value claimed as printed that is not among the labels is estimated after all; a value that is among them is
-    printed. With no labels to check against, the model's claim stands but is not counted as confirmed."""
+    """Settle which chart values were written on the figure and which were estimated. A value is printed when the model says it read
+    it written there and code finds it among the figure's labels; an axis scale is not a label of a value (see _scales). A value the
+    model says it worked out from the geometry is estimated even when the same number happens to be printed somewhere. With no labels
+    to check against, the model's claim stands but is not counted as confirmed."""
     chart = reading.get("chart") or {}
-    have = {n for t in labels for n in _numbers(t)}
+    numbers = [n for t in labels for n in _numbers(t)]
+    have = set(numbers) - _scales(numbers)
     total = confirmed = 0
     for s in chart.get("series") or []:
         for p in s.get("points") or []:
             ys = _numbers(p.get("y"))
             found = bool(ys) and all(n in have for n in ys)
-            printed = found if labels else bool(p.get("printed"))
+            claimed = bool(p.get("printed", found))
+            printed = (found and claimed) if labels else claimed
             p["estimated"] = not printed
             p["value"] = float(ys[0]) if ys else None                        # "about 82" -> 82.0: the number, for whoever uses the JSON
             p.pop("printed", None)

@@ -33,6 +33,10 @@ MIN_LINES_FOR_FORM = 6       # a page with less text than this is a stub, not a 
 PROSE_WORDS_PER_LINE = 8     # a line this long is a sentence, not a label
 MAX_VALUE_CHARS = 80         # a labelled value is short; "Cybersecurity: Our board oversees..." is a sentence with a lead-in
 MAX_PAIR_LINE = 90           # ...and so is a whole line this long
+MAX_NOTE_CHARS = 400         # ...except after a label that names a note ("Comment:", "Impression:"): a sentence is what it holds
+_NOTE_LABEL = re.compile(r"^(comments?|notes?|remarks?|impression|interpretation|findings|conclusion|summary|instructions?|reason|history|assessment|plan)$", re.I)
+SINGLE_ROW_COLS = 4          # a "table" with one row under at most this many column labels is labelled values side by side
+_END_MARK = re.compile(r"^\W*(end of (report|document|results?)|continued( on next page)?)\W*$", re.I)
 
 
 def _is_year(c: str) -> bool:
@@ -558,6 +562,12 @@ _GENERIC_HEAD = re.compile(r"(?:Column \d+|Item|Line item|Col \d+|Field|Informat
 _BOXES = "\u2610\u25a1\u2611\u2612\u2713\u25a0"
 
 
+def _trailing_text(text: str) -> bool:
+    """A line under a table that is the page's own text and not a row: a closing mark, a "Label: value" note, or a long sentence."""
+    t = text.strip()
+    return bool(_END_MARK.match(t) or re.match(r"^[A-Za-z][\w /&()-]{1,30}:\s*\S", t) or len(t) > 60)
+
+
 def _not_a_table(t: Dict[str, Any]) -> bool:
     """A ruled box that only holds check boxes (a list of conditions to tick), or a box of labels to write beside (Patient Name:, MR#:, DATE:)
     is a form's fields, not a table of rows."""
@@ -637,10 +647,23 @@ async def read_page(path: str, page_num: int, lines: List[str], tables: List[Dic
         t, cov, missing = await asyncio.to_thread(verified_table, path, page_num, t)
         header, body = split_header(t)
         body = [r for r in body if any(r)]
+        # lines under a table that only the first column holds (a key to its flags, a comment, "** END OF REPORT **") are not rows:
+        # the page's own text, read as labelled values below
+        while body and not any(str(c).strip() for c in body[-1][1:]) and _trailing_text(str(body[-1][0])):
+            in_tables.discard(locate.alnum(str(body[-1][0])))
+            body.pop()
         ncols = max((len(r) for r in body), default=0)
         if not body or ncols < 2:
             continue
         cols = await asyncio.to_thread(geometric_labels, path, page_num, t["bbox"], header, ncols) or await header_labels(header, ncols, model, ask, memo)
+        if len(body) == 1 and ncols <= SINGLE_ROW_COLS and all(str(c or "").strip() for c in cols[:ncols]):
+            for j, c in enumerate(cols[:ncols]):          # labels over their values, side by side (a lab's name over its address, "Report Date/Time:")
+                v = str(body[0][j]).strip() if j < len(body[0]) else ""
+                label = str(c).strip().rstrip(":").strip()
+                if v and label:
+                    box_fields.setdefault(labels.key(label) or f"field_{n}_{j}", {**_cell(v, page_num), "label": label, "section": None, "type": "text",
+                                                                                "normalized": None, "bbox": locate.find(path, page_num, v, label)})
+            continue
         if ncols == 2 and all(_GENERIC_HEAD.fullmatch(c or "") for c in cols):      # a label and its amount, line after line: the page's pairs, not a table
             for r in body:
                 if r[0].strip() and r[1].strip():
@@ -675,7 +698,9 @@ async def read_page(path: str, page_num: int, lines: List[str], tables: List[Dic
     lines = ["" if locate.alnum(l) in in_tables else l for l in lines]       # a table's own cells are not pairs of their own
     for p in kv.parse_kv(lines):
         label, value = p["label"], p["value"]
-        if len(value) > MAX_VALUE_CHARS or len(lines[p["line"]]) > MAX_PAIR_LINE or re.search(r"\d", label) or _instruction(label, value):
+        note = bool(_NOTE_LABEL.match(label.strip()))
+        if (len(value) > (MAX_NOTE_CHARS if note else MAX_VALUE_CHARS) or (len(lines[p["line"]]) > MAX_PAIR_LINE and not note)
+                or re.search(r"\d", label) or _instruction(label, value)):
             continue                                   # a sentence, or "Heading: running text": not a labelled value
         key = labels.key(label)
         if key and key not in fields:

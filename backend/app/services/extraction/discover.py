@@ -400,6 +400,11 @@ def merge_checkboxes(path: str, page_num: int, a: List[Dict[str, Any]], b: Optio
             cell = {"value": seen, "status": "agreed" if agrees else "review", "method": "pixel", "alternatives": [] if agrees else [str(models[0] if models else "")],
                     **({} if agrees else {"reason": "the model reading differs from the pixels"})}
         else:
+            word = printed_answer(path, page_num, src["label"])
+            if word is not None:          # no box on the page: the answer is a printed word ("Yes", "NR"), and that word is the value
+                out[key] = {"value": word, "status": "agreed", "method": "text", "alternatives": [], "label": src["label"],
+                            "section": src.get("group"), "type": "text"}
+                continue
             cell = fx.model_checkbox("checkbox", ma, mb, two) or {"value": None, "status": "undetermined", "alternatives": [], "method": None}
             if two and (ca is None or cb is None):
                 cell["status"], cell["reason"] = "review", "only one reader found this box"
@@ -407,6 +412,123 @@ def merge_checkboxes(path: str, page_num: int, a: List[Dict[str, Any]], b: Optio
         out[key] = cell
     return out
 
+
+_ANSWER = re.compile(r"^(yes|no|y|n|nr|n/?a|unknown|none|not applicable)\**$", re.I)
+
+
+def printed_answer(path: str, page_num: int, label: str) -> Optional[str]:
+    """The answer printed after a label ("Yes", "No", "NR", "N/A"), for an item a reader called a checkbox when the page draws no box
+    for it: the label is a whole line of the page, and the next thing along its row is a word that is only an answer. The same words
+    inside a longer line elsewhere (a table row) do not count. A footnote mark ("Yes**") is not part of the answer. None otherwise."""
+    want = _canon(label)
+    if not want:
+        return None
+    try:
+        with pdf_pages.FITZ_LOCK, pdf_pages.open_pdf(path) as pdf:
+            words = pdf[page_num - 1].get_text("words")          # with block and line numbers: a line of the page, not a band across it
+    except Exception:
+        return None
+    lines: Dict[Tuple[int, int], List[Any]] = {}
+    for w in words:
+        lines.setdefault((w[5], w[6]), []).append(w)
+    boxes = [(min(w[0] for w in ws), min(w[1] for w in ws), max(w[2] for w in ws), max(w[3] for w in ws),
+              " ".join(str(w[4]) for w in sorted(ws, key=lambda w: w[0]))) for ws in lines.values()]
+    for x0, y0, x1, y1, text in boxes:
+        if _canon(text) != want:
+            continue
+        mid = (y0 + y1) / 2
+        row = sorted((b for b in boxes if b[0] >= x1 - 1 and b[1] <= mid <= b[3]), key=lambda b: b[0])
+        if row and _ANSWER.match(row[0][4].strip()):            # the next thing along the row is the answer, nothing in between
+            return row[0][4].strip().rstrip("*")
+    return None
+
+
+FIGURE_SHARE = 0.5        # a table with this share of its found cells inside a chart describes the chart: its axis labels, not data
+
+
+def _inside(b: Optional[List[float]], figs: List[List[float]]) -> bool:
+    if not b:
+        return False
+    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    return any(f[0] <= cx <= f[2] and f[1] <= cy <= f[3] for f in figs)
+
+
+def drop_figure_text(path: str, page_num: int, fields: Dict[str, Dict[str, Any]], tables: Dict[str, List[Dict[str, Any]]]) -> int:
+    """On a digital page the charts are found exactly by code (figures.py). The words printed in a chart (axis ticks, years, slice
+    labels) are not fields or table cells: a reader that pairs a chart's years with its axis ticks makes a table that looks right and
+    is not. A table found mostly inside charts is dropped, a cell inside one is blanked, a field inside one is removed. The chart's
+    real values come from reading the figure. Returns how many items were removed or blanked."""
+    from app.services.extraction import figures
+    try:
+        figs = [f["bbox"] for f in figures.find_digital(path, page_num)]
+    except Exception:
+        return 0
+    if not figs:
+        return 0
+    n = 0
+    for k in [k for k, c in fields.items() if _inside(c.get("bbox"), figs)]:
+        del fields[k]
+        n += 1
+    for k in list(tables):
+        cells = [c for r in tables[k] for c in r.values() if c.get("bbox")]
+        inside = [c for c in cells if _inside(c.get("bbox"), figs)]
+        if cells and len(inside) >= FIGURE_SHARE * len(cells):
+            del tables[k]
+            n += 1
+            continue
+        keep = []
+        for row in tables[k]:
+            hit = [c for c in row.values() if _inside(c.get("bbox"), figs)]
+            for c in hit:
+                c.update({"value": None, "status": "empty", "bbox": None, "alternatives": []})
+                n += 1
+            values = list(row.values())[1:]
+            if hit and not any(c.get("value") not in (None, "") for c in values):
+                continue                                             # only a label was left of the row
+            keep.append(row)
+        tables[k] = keep
+    return n
+
+
+def merge_split_rows(tables: Dict[str, List[Dict[str, Any]]]) -> int:
+    """Readers sometimes return one row twice. A label that wraps onto a second line comes back on its own and joined (one label
+    contains the other; the figures agree where both have one): one row, with the fuller label and every figure. And a section heading
+    is sometimes given the figures of the row under it: two rows with the same figures, at least two of them and not all zero, are
+    one row, and the first is kept. Returns how many rows were removed."""
+    def parts(row):
+        cells = list(row.values())
+        return (_canon(str(cells[0].get("value") or "")) if cells else ""), [str(c.get("value") or "") for c in cells[1:]]
+    def zero(v):
+        return not re.sub(r"[0.,\s$%-]", "", v)
+    n = 0
+    for k, rows in tables.items():
+        keep: List[Dict[str, Any]] = []
+        for row in rows:
+            label, figs = parts(row)
+            twin = None
+            for i, other in enumerate(keep):
+                ol, ofigs = parts(other)
+                if len(ofigs) != len(figs) or not any(figs) or not label or not ol:
+                    continue
+                agree = all(x == y or not x or not y for x, y in zip(figs, ofigs)) and any(x and x == y for x, y in zip(figs, ofigs))
+                same = figs == ofigs and sum(1 for x in figs if x and not zero(x)) >= 2
+                if (agree and (ol in label or label in ol)) or same:
+                    twin = i
+                    break
+            if twin is None:
+                keep.append(row)
+                continue
+            n += 1
+            other = keep[twin]
+            ol, _ = parts(other)
+            if ol in label or label in ol:                     # the wrapped label: keep the fuller one, with every figure either had
+                full, part = (row, other) if len(label) > len(ol) else (other, row)
+                for (fk, fc), (_, pc) in zip(list(full.items())[1:], list(part.items())[1:]):
+                    if fc.get("value") in (None, "") and pc.get("value") not in (None, ""):
+                        full[fk] = pc
+                keep[twin] = full
+        tables[k] = keep
+    return n
 
 def _tokens(label: Optional[str]) -> set:
     return set(re.findall(r"[a-z0-9]+", (label or "").lower()))
@@ -544,6 +666,11 @@ def uncaptured(path: str, page_num: int, fields: Dict[str, Dict[str, Any]], tabl
             tokens += nums
     all_printed = digital._numbers(tokens)
     printed = type(all_printed)({k: v for k, v in all_printed.items() if len(k) >= 3 or "." in k})          # not footnote marks and small counters
+    try:                                  # a chart's axis ticks and years are printed on the page but are not amounts a table lost
+        from app.services.extraction import figures
+        printed = printed - digital._numbers([x for f in figures.find_digital(path, page_num) for x in f.get("labels") or []])
+    except Exception:
+        pass
     if sum(printed.values()) < MIN_TABLE_NUMBERS:
         return None
     cells = [c.get("value") for c in fields.values()] + [c.get("value") for rs in tables.values() for r in rs for c in r.values()]
@@ -620,6 +747,9 @@ async def discover_page(path: str, page_num: int, models: List[str], reader=None
     for cell in list(fields.values()) + [c for rows in tables.values() for r in rows for c in r.values()]:
         cell.setdefault("bbox", None)
         cell["page"] = page_num
+    if page_text is not None:                  # digital: the charts on the page are found exactly, and their text is not data
+        await asyncio.to_thread(drop_figure_text, path, page_num, fields, tables)
+    merge_split_rows(tables)
     prune_empty_noise(fields, a["title"])
     dedupe(fields, tables)
     note = await asyncio.to_thread(uncaptured, path, page_num, fields, tables) if replies else None
