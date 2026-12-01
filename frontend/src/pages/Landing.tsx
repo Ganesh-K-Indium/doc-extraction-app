@@ -118,7 +118,7 @@ export default function Landing() {
                             <div><h3>Digital PDFs: read by code</h3><p>Real text and table cells are copied exactly, and every number in a table is checked against the page. No model calls, unless a form-like page cannot be proven complete.</p></div>
                             <div><h3>Scans and handwriting: local first, models when needed</h3><p>Clean pages stay local and free. Doubtful lines or pages go to two vision models that read independently and are compared; what is still in doubt goes to the review queue.</p></div>
                             <div><h3>Anything else: structured, then remembered</h3><p>Every page comes out as headings, paragraphs, label and value groups, tables and lists, with dates, amounts and contacts found. Fields get stable names ("Invoice No." and "Inv #" are one key). A layout that keeps recurring can be saved as a document type in one click.</p></div>
-                            <div><h3>Charts, diagrams and drawings: found free, read when you ask</h3><p>Figures are found on every page at no cost, with their captions and printed labels. Reading one is a single model call on a small crop, only when you click: a chart comes back as axes and values, a diagram as parts and connections. A value worked out from the picture is marked as an estimate. If one is off, type the right value over it: no model call, and it is marked as manually corrected.</p></div>
+                            <div><h3>Charts, diagrams and drawings: found free, read when you ask</h3><p>Figures are found on every page at no cost, with their captions and printed labels. Reading one is a single model call on a small crop, only when you click: a chart comes back as axes and values, a diagram as parts and connections. A legend printed once for several charts is matched to each by colour, so every series gets its name, and an axis scale is never passed off as a printed value. A value worked out from the picture is marked as an estimate. If one is off, type the right value over it: no model call, and it is marked as manually corrected.</p></div>
                         </div>
                     </div>
                 </section>
@@ -128,8 +128,8 @@ export default function Landing() {
                         <h2>Health records and forms, read as they are laid out</h2>
                         <p className="lp-sub">Claims, explanations of benefits, lab reports and intake forms are mostly boxes, ticks and half-empty tables.</p>
                         <div className="lp-points lp-points--cols">
-                            <div><h3>Boxes are not tables</h3><p>A grid of check boxes becomes a list of options, grouped under its question. A box of &ldquo;Label: value&rdquo; cells becomes fields. A watermark or a numbered key beside a report is set aside, so it does not end up in a cell.</p></div>
-                            <div><h3>Headers set over two lines</h3><p>Stacked labels make the columns, and each value goes under its own label. Column labels over empty lines are a blank table to fill in.</p></div>
+                            <div><h3>Boxes are not tables</h3><p>A grid of check boxes becomes a list of options, grouped under its question. A box of &ldquo;Label: value&rdquo; cells becomes fields, and a printed Yes or NR beside a question is read as its answer. A watermark or a numbered key beside a report is set aside, so it does not end up in a cell.</p></div>
+                            <div><h3>Headers set over two lines</h3><p>Stacked labels make the columns, and each value goes under its own label. A row that wraps onto a second line stays one row, and a legend, comment or end mark under a lab table is not taken as a row. Column labels over empty lines are a blank table to fill in.</p></div>
                             <div><h3>Checks that know health records</h3><p>NPI check digits, ICD-10 and CPT formats, birth and service dates, doses without a unit, and totals that do not add up. They raise a flag with the reason; a person decides.</p></div>
                                                     </div>
                     </div>
@@ -158,7 +158,7 @@ export default function Landing() {
                             </div>))}
                         </div>
                         <div className="lp-points lp-points--cols">
-                            <div><h3>Local OCR engines</h3><p>Tesseract, RapidOCR, PaddleOCR and docTR, free and on your server. By default Economy uses RapidOCR (most values read correctly in our tests) and Balanced uses PaddleOCR (fewest pages sent on to a model). The newer engines are checked against Tesseract, because their own confidence can’t tell print from handwriting.</p></div>
+                            <div><h3>Local OCR engines</h3><p>Tesseract, RapidOCR, PaddleOCR and docTR, free and on your server. By default Economy uses RapidOCR (most values read correctly in our tests) and Balanced uses PaddleOCR (fewest pages sent on to a model). The newer engines are checked against Tesseract, because their own confidence can’t tell print from handwriting. OCRia nano can be added as an option; it is never a default, and its licence should be checked before commercial use.</p></div>
                             <div><h3>Vision models you pick</h3><p>OpenAI, Claude, Gemini, Ollama on your own hardware, or any OpenAI-compatible server. Choose two, from different providers if you like, and connect them on the Settings page.</p></div>
                             <div><h3>Pay for the line, not the page</h3><p>When only a few lines are doubtful, only those regions are cropped and sent. A token cap per document stops the spend.</p></div>
                         </div>

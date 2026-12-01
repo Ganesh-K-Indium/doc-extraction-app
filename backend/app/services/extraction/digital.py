@@ -656,7 +656,8 @@ async def read_page(path: str, page_num: int, lines: List[str], tables: List[Dic
         if not body or ncols < 2:
             continue
         cols = await asyncio.to_thread(geometric_labels, path, page_num, t["bbox"], header, ncols) or await header_labels(header, ncols, model, ask, memo)
-        if len(body) == 1 and ncols <= SINGLE_ROW_COLS and all(str(c or "").strip() for c in cols[:ncols]):
+        # (labels that are only marks, "*" over "**", are a key of footnote signs: left as the table it is)
+        if len(body) == 1 and ncols <= SINGLE_ROW_COLS and all(re.search(r"[^\W_]", str(c or "")) for c in cols[:ncols]):
             for j, c in enumerate(cols[:ncols]):          # labels over their values, side by side (a lab's name over its address, "Report Date/Time:")
                 v = str(body[0][j]).strip() if j < len(body[0]) else ""
                 label = str(c).strip().rstrip(":").strip()

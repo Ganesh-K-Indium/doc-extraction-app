@@ -302,6 +302,22 @@ def _drawn(draws: List[Any], b: BBox) -> int:
     return n
 
 
+def _blank(d: Dict[str, Any]) -> bool:
+    """A fill in white (or near it) with no outline: a backing or a blend strip, invisible on the page."""
+    fill = d.get("fill")
+    return bool(fill) and min(fill) >= 0.95 and not d.get("color")
+
+
+def _outline_only(page: Any, draws: List[Any], b: BBox) -> bool:
+    """Is all that shows in `b` one unfilled outline with no words inside it? Outlined lettering ("SAMPLE", "VOID") or a
+    flourish: decoration. A chart or a diagram has more than one shape, a fill, or labels."""
+    seen = [d for d in draws if d.get("rect") is not None and not _blank(d)
+            and b[0] - 2 <= d["rect"].x0 and d["rect"].x1 <= b[2] + 2 and b[1] - 2 <= d["rect"].y0 and d["rect"].y1 <= b[3] + 2]
+    if len(seen) != 1 or seen[0].get("fill"):
+        return False
+    return not page.get_text("words", clip=seen[0]["rect"])
+
+
 ICON_PIECES = 6           # a region made of this many separate small pieces...
 ICON_BIGGEST = 0.35       # ...none of which is more than this share of it, is a field of icons
 BAND_PIECES = 5           # a long thin region with fewer pieces than this, or one this wide across the page, or one in the margin, is a band
@@ -435,6 +451,8 @@ def find_digital(path: str, page_num: int, tables: Optional[List[Dict[str, Any]]
                     continue                                          # a boxed note: a border round some text
                 if _icon_field(page, b):
                     continue                                          # a grid of small separate icons or bullets, not a drawing
+                if _outline_only(page, draws, b):
+                    continue                                          # outlined lettering or a flourish
             if _area(b) / (w * h) >= PAGE_SHARE and len(page.get_text("words", clip=tuple(b))) >= PAGE_WORDS:
                 # The page's own content: on a report page the table shading and rules join everything into one cluster. Charts
                 # inside it are still found, from what only a chart draws (see _plot_regions).
@@ -447,6 +465,8 @@ def find_digital(path: str, page_num: int, tables: Optional[List[Dict[str, Any]]
         for f in _attach_satellites(kept, small):
             b = f["bbox"]
             if f.pop("plot", False):
+                if _outline_only(page, draws, b):
+                    continue                                          # outlined lettering drawn in curves, not a chart
                 b, words = _plot_labels(page, b, [o for o in plots if o is not f["bbox"]], table_boxes, boxes)
                 if not _keep(b, w, h):
                     continue                                          # a stray curve (a rounded corner, a flourish), not a chart
