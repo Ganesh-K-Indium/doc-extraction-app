@@ -17,7 +17,7 @@ import time
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.services.extraction import adjudicate, checkboxes, digital, form_extractor as fx, labels, normalize as N
+from app.services.extraction import adjudicate, checkboxes, digital, form_extractor as fx, labels, normalize as N, pointing
 from app.services.reading import locate, ocr, pdf_pages
 
 logger = logging.getLogger("app.services.discover")
@@ -805,6 +805,12 @@ async def discover_page(path: str, page_num: int, models: List[str], reader=None
                 fx._prefer_page_text(cell, "text", page_alnum)
     await asyncio.to_thread(ground)
     await asyncio.to_thread(place_row_cells, path, page_num, tables)
+    if handwritten and page_text is None and replies and not injected:
+        # the page's OCR text cannot hold handwriting, so the search above misses (or hits a printed word that matches):
+        # one call points at where each value is written instead (see pointing.py)
+        written = [c for c in list(fields.values()) + [c for rows in tables.values() for r in rows for c in r.values()]
+                   if isinstance(c.get("value"), str) and c.get("method") != "printed-answer"]
+        await pointing.place(path, page_num, written)
     for cell in list(fields.values()) + [c for rows in tables.values() for r in rows for c in r.values()]:
         cell.setdefault("bbox", None)
         cell["page"] = page_num

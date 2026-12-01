@@ -16,6 +16,7 @@ const STEPS: { stage: string; title: string; detail: string }[] = [
     { stage: 'documents', title: 'Sort into documents, extract', detail: 'Pages are grouped into documents, and each one has its fields, tables and boxes read and checked.' },
 ];
 const REST = { stage: 'rest', title: 'Read the rest', detail: 'Reading what the templates do not cover.' };
+const FIGURES = { stage: 'figures', title: 'Read charts and pictures', detail: 'Each figure is cropped and read by a vision model, as you asked at upload.' };
 const MAX_CELLS = 120;       // beyond this many pages the grid would be noise: the bar alone says it
 const WORKING = 4;           // pages the server reads at once, shown as "in progress"
 
@@ -32,7 +33,7 @@ export function ProcessingView({ wid, status, stage, progress, createdAt }: Prop
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
     const [started] = useState(() => startedAt(createdAt));
-    const steps = stage === 'rest' ? [...STEPS, REST] : STEPS;
+    const steps = stage === 'rest' ? [...STEPS, REST] : stage === 'figures' ? [...STEPS, FIGURES] : STEPS;
     const current = status === 'queued' || !stage ? -1 : Math.max(0, steps.findIndex(s => s.stage === stage));
     const elapsed = Math.max(0, (now - started) / 1000);
 
@@ -47,7 +48,7 @@ export function ProcessingView({ wid, status, stage, progress, createdAt }: Prop
     // the page count is only reported while pages are prepared and read; later "total" counts documents, so remember it
     const [pages, setPages] = useState(0);
     if ((stage === 'preparing' || stage === 'pages') && total > 0 && total !== pages) setPages(total);
-    const pct = stage === 'pages' && total ? Math.round((progress.done / total) * 100) : stage === 'documents' || stage === 'rest' ? (total ? Math.round((progress.done / total) * 100) : 0) : 0;
+    const pct = stage === 'pages' && total ? Math.round((progress.done / total) * 100) : stage === 'documents' || stage === 'rest' || stage === 'figures' ? (total ? Math.round((progress.done / total) * 100) : 0) : 0;
     const headline = status === 'queued' ? 'Waiting to start' : current >= 0 ? steps[current].title : 'Starting';
     const detail = status === 'queued' ? 'This file is queued and begins as soon as there is room.' : current >= 0 ? steps[current].detail : '';
 
@@ -69,13 +70,13 @@ export function ProcessingView({ wid, status, stage, progress, createdAt }: Prop
                         <li key={s.stage} className={`pv__step pv__step--${state}`}>
                             <span className="pv__mark" aria-hidden="true">{state === 'done' ? '✓' : i + 1}</span>
                             <span className="pv__stepname">{s.title}</span>
-                            {state === 'now' && total > 0 && <span className="pv__count">{s.stage === 'documents' || s.stage === 'rest' ? `${Math.min(progress.done + 1, total)} of ${total}` : `${progress.done} of ${total} pages`}</span>}
+                            {state === 'now' && total > 0 && <span className="pv__count">{s.stage === 'figures' ? `${total} ${total === 1 ? 'figure' : 'figures'}` : s.stage === 'documents' || s.stage === 'rest' ? `${Math.min(progress.done + 1, total)} of ${total}` : `${progress.done} of ${total} pages`}</span>}
                             {state === 'done' && <span className="pv__count">done</span>}
                         </li>);
                 })}
             </ol>
 
-            {(stage === 'pages' || stage === 'documents' || stage === 'rest') && total > 0 && (
+            {(stage === 'pages' || stage === 'documents' || stage === 'rest' || stage === 'figures') && total > 0 && (
                 <div className="pv__bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="Progress">
                     <span style={{ width: `${Math.max(pct, 3)}%` }} />
                 </div>)}
@@ -83,7 +84,7 @@ export function ProcessingView({ wid, status, stage, progress, createdAt }: Prop
             {pages > 0 && pages <= MAX_CELLS && (
                 <div className="pv__grid" aria-label={stage === 'pages' ? `${progress.done} of ${pages} pages read` : `${pages} pages`}>
                     {Array.from({ length: pages }, (_, i) => {
-                        const state = stage === 'documents' || stage === 'rest' ? 'done' : stage === 'pages' ? (i < progress.done ? 'done' : i < progress.done + WORKING ? 'work' : 'wait') : 'wait';
+                        const state = stage === 'documents' || stage === 'rest' || stage === 'figures' ? 'done' : stage === 'pages' ? (i < progress.done ? 'done' : i < progress.done + WORKING ? 'work' : 'wait') : 'wait';
                         return <i key={i} className={`pv__cell pv__cell--${state}`} title={`Page ${i + 1}`} />;
                     })}
                 </div>)}

@@ -591,6 +591,22 @@ class RapidOCR(Engine):
                 items = [(b, t, float(s) if scores is not None else None) for b, t, s in zip(boxes, txts, scores if scores is not None else [None] * len(txts))]
         return _box_words(items)
 
+    def lines(self, image: Any) -> List[Tuple[Tuple[float, float, float, float], str]]:
+        """The lines of text in an image (an RGB array): (pixel box, what was read there). Finding text works on handwriting even
+        where reading it does not, so this is used to point at handwritten values (see services/extraction/pointing.py)."""
+        with self._turn:
+            res = self._model.get()(image)
+        if isinstance(res, tuple):
+            pairs = [(r[0], r[1]) for r in (res[0] or [])]
+        else:
+            boxes, txts = getattr(res, "boxes", None), getattr(res, "txts", None)
+            pairs = list(zip(boxes, txts)) if boxes is not None and txts is not None else []
+        out = []
+        for p, text in pairs:
+            xs, ys = [float(q[0]) for q in p], [float(q[1]) for q in p]
+            out.append(((min(xs), min(ys), max(xs), max(ys)), str(text or "")))
+        return out
+
 
 class PaddleOCR(Engine):
     calibrated = False

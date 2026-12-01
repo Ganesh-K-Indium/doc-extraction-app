@@ -198,7 +198,7 @@ export const templates = {
 export const api = {
     list: (wid: string) => send<Summary[]>(`${ws(wid)}/extractions`),
     get: (wid: string, id: string) => send<Detail>(`${ws(wid)}/extractions/${id}`),
-    upload: (wid: string, file: File, template = 'auto', readRest = false, readingChoice = '') => { const f = new FormData(); f.append('file', file); f.append('template', template); f.append('read_rest', String(readRest)); f.append('reading', readingChoice); return send<{ id: string }>(`${ws(wid)}/extractions`, { method: 'POST', body: f }); },
+    upload: (wid: string, file: File, template = 'auto', readRest = false, readingChoice = '', readFigures = false) => { const f = new FormData(); f.append('file', file); f.append('template', template); f.append('read_rest', String(readRest)); f.append('reading', readingChoice); f.append('read_figures', String(readFigures)); return send<{ id: string }>(`${ws(wid)}/extractions`, { method: 'POST', body: f }); },
     /** Read the file again (another strategy, or chosen pages straight to the vision models). Creates a second extraction. */
     reread: (wid: string, id: string, body: { strategy?: string; pages?: number[] }) => send<{ id: string }>(`${ws(wid)}/extractions/${id}/reread`, json('POST', body)),
     promote: (wid: string, id: string, docIndex: number, title: string) => send<{ doc_type: string; title: string; fields: number }>(`${ws(wid)}/extractions/${id}/forms/${docIndex}/promote`, json('POST', { title })),

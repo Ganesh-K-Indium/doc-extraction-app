@@ -73,8 +73,12 @@ def long_doc_pages() -> int:
 
 
 def figure_read_max() -> int:
-    """Most figures read in one request, and in one document altogether: reading a figure is a model call, so it is capped."""
-    return int(os.getenv("FIGURE_READ_MAX", "12"))
+    """Most figures read in one document, or 0 for no limit (the default): someone who asks for every figure gets every figure.
+    A server can set FIGURE_READ_MAX to cap the model calls, since each figure read is one."""
+    try:
+        return max(0, int(os.getenv("FIGURE_READ_MAX", "0")))
+    except ValueError:
+        return 0
 
 
 def digital_model_mode() -> str:

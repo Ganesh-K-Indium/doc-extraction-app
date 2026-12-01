@@ -42,6 +42,8 @@ function ModelUse({ x }: { x: Summary }) {
     return <span title={`${u.tokens.toLocaleString()} tokens\n${tip}`}>{u.tokens >= 1000 ? `${(u.tokens / 1000).toFixed(1)}k` : u.tokens}</span>;
 }
 
+const FIGS_KEY = 'pagewise:read-figures';      // remembered per browser: someone who wants figures read usually wants it every time
+
 export default function ListPage() {
     const [items, setItems] = useState<Summary[] | null>(null);
     const [error, setError] = useState('');
@@ -51,6 +53,7 @@ export default function ListPage() {
     const [choice, setChoice] = useState('auto');
     const [readRest, setReadRest] = useState(false);
     const [scanReading, setScanReading] = useState('');
+    const [readFigures, setReadFigures] = useState(() => { try { return localStorage.getItem(FIGS_KEY) === '1'; } catch { return false; } });
     const [types, setTypes] = useState<RegistryType[]>([]);
     const [llm, setLlm] = useState(true);
     const [view, setView] = useState<View>('all');
@@ -81,7 +84,7 @@ export default function ListPage() {
         let last = '';
         for (let i = 0; i < files.length; i++) {
             setBusy(files.length > 1 ? `Uploading ${i + 1} of ${files.length}` : 'Uploading');
-            try { last = (await api.upload(wid, files[i], choice, readRest && choice !== 'discover', scanReading)).id; }
+            try { last = (await api.upload(wid, files[i], choice, readRest && choice !== 'discover', scanReading, readFigures && llm)).id; }
             catch (e) { failed.push(`${files[i].name}: ${(e as Error).message}`); }
         }
         setBusy(''); if (input.current) input.current.value = '';
@@ -199,6 +202,11 @@ export default function ListPage() {
                             <input type="checkbox" checked={readRest} onChange={e => setReadRest(e.target.checked)} />
                             <span>Also structure the text around the form <span className="muted">(only for pages that match a template; extra model calls)</span></span>
                         </label>)}
+                    <label className="intake__rest">
+                        <input type="checkbox" checked={readFigures && llm} disabled={!llm}
+                            onChange={e => { setReadFigures(e.target.checked); try { localStorage.setItem(FIGS_KEY, e.target.checked ? '1' : '0'); } catch { /* not kept: fine */ } }} />
+                        <span>Read charts and pictures with a vision model <span className="muted">{llm ? '(one model call per figure)' : '(connect a model in Settings first)'}</span></span>
+                    </label>
                     <input ref={input} type="file" accept="application/pdf" multiple hidden onChange={e => upload(e.target.files)} />
                 </div>
             </aside>

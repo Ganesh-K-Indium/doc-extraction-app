@@ -92,6 +92,12 @@ async def run_extraction(extraction_id: str) -> None:
         summary = usage.summary()
         result["stats"]["usage"] = {"calls": len(usage.entries), "tokens": summary["total_tokens"],
                                     "by_stage": {k: v["tokens"] for k, v in summary["by_stage"].items()}}
+        if override.get("read_figures") and config.llm_enabled() and plan.extract_models:
+            # asked for at upload: every chart and picture is read now, as the Read all button would, so the file opens with them read
+            wanted = [(p, b) for p, b in _figure_blocks(result) if not b.get("reading")][:config.figure_read_max() or None]
+            if wanted:
+                progress("figures", 0, len(wanted))
+                await _read_into(result, str(pdf_file(extraction_id)), wanted, plan.extract_models[0], False, extraction_id)
         result["pipeline_version"] = config.PIPELINE_VERSION
         status, error = "done", None
     except ocr.OcrError as e:
@@ -109,7 +115,7 @@ async def run_extraction(extraction_id: str) -> None:
 
 @router.post("", status_code=202)
 async def upload(workspace_id: str, background: BackgroundTasks, file: UploadFile = File(...), template: str = Form("auto"),
-                 read_rest: bool = Form(False), reading: str = Form("")):
+                 read_rest: bool = Form(False), reading: str = Form(""), read_figures: bool = Form(False)):
     data = await file.read(config.MAX_UPLOAD_BYTES + 1)
     if len(data) > config.MAX_UPLOAD_BYTES:
         raise HTTPException(413, f"The file is larger than {config.MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
@@ -128,11 +134,12 @@ async def upload(workspace_id: str, background: BackgroundTasks, file: UploadFil
         # result instead of paying again. (A page-by-page re-read is never reused: it was a deliberate exception.)
         candidates = s.query(db.Extraction).filter_by(workspace_id=workspace_id, sha256=digest, status="done", template_choice=template, read_rest=read_rest).order_by(db.Extraction.created_at.desc()).all()
         prior = next((c for c in candidates if not (c.reading or {}).get("force_vision")
-                      and (c.result or {}).get("reading", {}).get("fingerprint") == wanted), None)
+                      and (c.result or {}).get("reading", {}).get("fingerprint") == wanted
+                      and not (read_figures and any(not b.get("reading") for _, b in _figure_blocks(c.result or {})))), None)
         if prior and pdf_file(prior.id).is_file() and (prior.result or {}).get("pipeline_version") == config.PIPELINE_VERSION:
             return {"id": prior.id, "status": "done", "reused": True}
         ex = db.Extraction(workspace_id=workspace_id, filename=(file.filename or "document.pdf")[:255], sha256=digest, template_choice=template, read_rest=read_rest,
-                           reading={"strategy": reading} if reading else {})
+                           reading={**({"strategy": reading} if reading else {}), **({"read_figures": True} if read_figures else {})})
         s.add(ex)
         s.commit()
         extraction_id = ex.id
@@ -251,6 +258,7 @@ async def reread(workspace_id: str, extraction_id: str, body: Reread, background
         if not pdf_file(extraction_id).is_file():
             raise HTTPException(404, "The original PDF is no longer available.")
         filename, sha, choice, rest = src.filename, src.sha256, src.template_choice, src.read_rest
+        figs = bool((src.reading or {}).get("read_figures"))
     n_pages = await asyncio.to_thread(pdf_pages.page_count, str(pdf_file(extraction_id)))
     if any(p < 1 or p > n_pages for p in body.pages):
         raise HTTPException(422, f"Pages must be between 1 and {n_pages}.")
@@ -259,6 +267,8 @@ async def reread(workspace_id: str, extraction_id: str, body: Reread, background
         reading["strategy"] = strategy
     if body.pages:
         reading["force_vision"] = sorted(set(body.pages))
+    if figs:
+        reading["read_figures"] = True
     with db.session() as s:
         ex = db.Extraction(workspace_id=workspace_id, filename=filename, sha256=sha, template_choice=choice, read_rest=rest, reading=reading)
         s.add(ex)
@@ -373,7 +383,7 @@ class FigureRead(BaseModel):
 async def read_figures(workspace_id: str, extraction_id: str, body: FigureRead):
     """Read figures (charts, diagrams, drawings, pictures) with a vision model, on request. One crop and one reply per figure, from
     the workspace's first extraction model; a figure that already has a reading is not read again unless asked. The number of
-    figures read is capped (FIGURE_READ_MAX) because each is a model call."""
+    figures read has no limit unless the server sets FIGURE_READ_MAX (each figure is a model call)."""
     if not config.llm_enabled():
         raise HTTPException(503, "Reading a figure needs a vision model, and none is configured on this server.")
     with db.session() as s:
@@ -386,7 +396,8 @@ async def read_figures(workspace_id: str, extraction_id: str, body: FigureRead):
         raise HTTPException(404, "No such figure.")
     wanted = [(p, b) for p, b in every if (body.all or (p["page"] == body.page and b.get("index") == body.index)) and (body.force or not b.get("reading"))]
     already = sum(1 for _, b in every if b.get("reading"))
-    room = max(0, config.figure_read_max() - (0 if body.force else already)) if body.all else config.figure_read_max()
+    cap = config.figure_read_max()
+    room = len(wanted) if not cap else max(0, cap - (0 if body.force else already)) if body.all else cap
     skipped = max(0, len(wanted) - room)
     wanted = wanted[:room]
     if not wanted:
@@ -394,7 +405,19 @@ async def read_figures(workspace_id: str, extraction_id: str, body: FigureRead):
     models = plans.for_workspace(workspace_id).extract_models
     if not models:
         raise HTTPException(503, "No model is set up to read figures.")
-    path = str(pdf_file(extraction_id))
+    done, failed, tokens = await _read_into(result, str(pdf_file(extraction_id)), wanted, models[0], body.force, extraction_id)
+    if failed and not done:
+        raise HTTPException(502, "The figure could not be read just now. Try again in a minute.")
+    with db.session() as s:
+        ex = _get(s, workspace_id, extraction_id)
+        ex.result = result
+        s.commit()
+    return {"read": len(done), "failed": failed, "skipped": skipped, "tokens": tokens, "figures": done}
+
+
+async def _read_into(result: dict, path: str, wanted: list, model: str, force: bool, extraction_id: str) -> tuple:
+    """Read the figure blocks `wanted` (pairs of page and block, inside `result`) with one model call each, two at a time, writing each
+    reading into its block and its tokens into the result's usage. Returns (figures read, failures, tokens)."""
     sem = asyncio.Semaphore(2)
     done: list = []
     failed = 0
@@ -403,7 +426,7 @@ async def read_figures(workspace_id: str, extraction_id: str, body: FigureRead):
         nonlocal failed
         async with sem:
             try:
-                reading = await figures.read(path, p["page"], _figure_box(p, b), b.get("labels") or [], models[0], fresh=body.force,
+                reading = await figures.read(path, p["page"], _figure_box(p, b), b.get("labels") or [], model, fresh=force,
                                              legend=b.get("legend"))
             except Exception:
                 logger.exception("Reading figure %s of page %s failed", b.get("index"), p["page"])
@@ -415,20 +438,14 @@ async def read_figures(workspace_id: str, extraction_id: str, body: FigureRead):
 
     with track_usage(f"figures:{extraction_id[:8]}") as usage:
         await asyncio.gather(*[one(p, b) for p, b in wanted])
-    if failed and not done:
-        raise HTTPException(502, "The figure could not be read just now. Try again in a minute.")
     tokens = usage.summary()["total_tokens"]
-    with db.session() as s:
-        ex = _get(s, workspace_id, extraction_id)
-        stats = dict(result.get("stats", {}))
-        u = dict(stats.get("usage") or {"calls": 0, "tokens": 0, "by_stage": {}})
-        u["calls"], u["tokens"] = u.get("calls", 0) + len(usage.entries), u.get("tokens", 0) + tokens
-        u["by_stage"] = {**u.get("by_stage", {}), "figures": u.get("by_stage", {}).get("figures", 0) + tokens}
-        stats["usage"], stats["figures_read"] = u, sum(1 for _, b in _figure_blocks(result) if b.get("reading"))
-        result["stats"] = stats
-        ex.result = result
-        s.commit()
-    return {"read": len(done), "failed": failed, "skipped": skipped, "tokens": tokens, "figures": sorted(done, key=lambda d: (d["page"], d["index"]))}
+    stats = dict(result.get("stats", {}))
+    u = dict(stats.get("usage") or {"calls": 0, "tokens": 0, "by_stage": {}})
+    u["calls"], u["tokens"] = u.get("calls", 0) + len(usage.entries), u.get("tokens", 0) + tokens
+    u["by_stage"] = {**u.get("by_stage", {}), "figures": u.get("by_stage", {}).get("figures", 0) + tokens}
+    stats["usage"], stats["figures_read"] = u, sum(1 for _, b in _figure_blocks(result) if b.get("reading"))
+    result["stats"] = stats
+    return sorted(done, key=lambda d: (d["page"], d["index"])), failed, tokens
 
 
 @router.get("/{extraction_id}/figures/{page}/{index}.jpg")
