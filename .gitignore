@@ -5,3 +5,6 @@ node_modules/
 dist/
 backend/data/
 *.db
+
+# macOS folder settings
+.DS_Store
