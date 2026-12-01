@@ -100,10 +100,13 @@ def resolve(stored: Optional[Dict[str, Any]] = None, override: Optional[Dict[str
     strategy = override.get("strategy") or stored.get("strategy") or os.getenv("READING_STRATEGY", "balanced")
     if strategy not in _BY_ID:
         strategy = "balanced"
-    mode = stored.get("mode") if strategy == "custom" and stored.get("mode") in MODES else _BY_ID[strategy]["mode"]
+    # Only Custom uses the workspace's own engine, models, confidence and cap; a preset always runs as the preset (with the server's
+    # defaults), so choosing Balanced for one upload, or going back to it, really gives Balanced.
+    own = stored if strategy == "custom" else {}
+    mode = own.get("mode") if own.get("mode") in MODES else _BY_ID[strategy]["mode"]
 
     ready = [e.id for e in local.ready()]
-    asked = stored.get("local_engine") or os.getenv("LOCAL_OCR_ENGINE")
+    asked = own.get("local_engine") or os.getenv("LOCAL_OCR_ENGINE")
     # With no choice made, the engine that did best in our scan tests (eval/scan_eval.py, eval/scan_batch.py). When the local reading is
     # final (Economy) the one that reads the most correctly; when a model is there to fix doubts (Balanced) the one that raises the fewest.
     order = DEFAULT_ENGINES_LOCAL if mode == "local" else DEFAULT_ENGINES_ESCALATE
@@ -118,12 +121,12 @@ def resolve(stored: Optional[Dict[str, Any]] = None, override: Optional[Dict[str
         mode = "vision"
         notes.append("no local OCR engine is installed, so pages go straight to the vision models")
 
-    models = tuple(m for m in (stored.get("models") or []) if llm.valid_spec(m))[:2]
+    models = tuple(m for m in (own.get("models") or []) if llm.valid_spec(m))[:2]
     has_llm = config.llm_enabled() and mode != "local"
     if mode != "local" and not config.llm_enabled():
         notes.append("no model is configured on this server, so pages are read locally")
-    threshold = min(0.99, max(0.3, _float(stored.get("escalate_below", os.getenv("ESCALATE_BELOW")), DEFAULT_THRESHOLD)))
-    cap = _int(stored.get("token_cap", os.getenv("TOKEN_CAP")), 0)
+    threshold = min(0.99, max(0.3, _float(own.get("escalate_below", os.getenv("ESCALATE_BELOW")), DEFAULT_THRESHOLD)))
+    cap = _int(own.get("token_cap", os.getenv("TOKEN_CAP")), 0)
     return Plan(strategy, mode, engine, models, threshold, cap, has_llm, tuple(notes))
 
 
@@ -135,6 +138,8 @@ def clean(body: Dict[str, Any]) -> Dict[str, Any]:
         if s not in _BY_ID:
             raise ValueError("Choose Economy, Balanced, Accuracy or Custom.")
         out["strategy"] = s
+        if s != "custom":
+            return out          # a preset keeps nothing of its own: changing any setting is what makes it Custom
     mode = body.get("mode")
     if mode is not None:
         if mode not in MODES:

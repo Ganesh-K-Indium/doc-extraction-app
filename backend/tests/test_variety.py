@@ -380,7 +380,7 @@ def test_a_scanned_table_with_no_model_gives_extracted_values(tmp_path):
     sp = scan.new_page(width=page.rect.width, height=page.rect.height)
     sp.insert_image(sp.rect, pixmap=pix)
     scan.save(src)
-    r = asyncio.run(pipeline.process(src, plan=plans.resolve({"strategy": "economy", "local_engine": "tesseract"})))
+    r = asyncio.run(pipeline.process(src, plan=plans.resolve({"strategy": "custom", "mode": "local", "local_engine": "tesseract"})))
     form = r["forms"][0]
     assert form.get("discovered") and form["readers"] == ["ocr-local"]
     values = {c["value"] for rows in form["tables"].values() for row in rows for c in row.values()}

@@ -463,7 +463,7 @@ def test_plan_degrades_with_a_note_instead_of_failing(clean_env, fake_engine, mo
     assert p.mode == "escalate" and not p.llm and any("no model is configured" in n for n in p.notes)
     monkeypatch.setattr(local, "ready", lambda: [])
     clean_env.setenv("OPENAI_API_KEY", "k")
-    p = plan.resolve({"strategy": "balanced", "local_engine": "rapidocr"})
+    p = plan.resolve({"strategy": "custom", "local_engine": "rapidocr"})
     assert p.local_engine is None and p.mode == "vision" and any("straight to the vision models" in n for n in p.notes)
 
 
@@ -473,10 +473,14 @@ def test_plan_settings_and_fingerprint(clean_env, fake_engine):
     base = plan.resolve({"strategy": "balanced"})
     assert base.fingerprint() == plan.resolve({"strategy": "balanced"}).fingerprint()
     assert base.fingerprint() != plan.resolve({"strategy": "accuracy"}).fingerprint()
-    assert base.fingerprint() != plan.resolve({"strategy": "balanced", "escalate_below": 0.7}).fingerprint()
-    assert base.fingerprint() != plan.resolve({"strategy": "balanced", "models": ["openai:gpt-5"]}).fingerprint()
-    assert plan.resolve({"models": ["openai:gpt-5", "bad model"]}).models == ("openai:gpt-5",)
-    assert plan.resolve({"escalate_below": 5}).escalate_below == 0.99 and plan.resolve({"token_cap": -4}).token_cap == 0
+    assert base.fingerprint() != plan.resolve({"strategy": "custom", "escalate_below": 0.7}).fingerprint()
+    assert base.fingerprint() != plan.resolve({"strategy": "custom", "models": ["openai:gpt-5"]}).fingerprint()
+    assert plan.resolve({"strategy": "custom", "models": ["openai:gpt-5", "bad model"]}).models == ("openai:gpt-5",)
+    assert plan.resolve({"strategy": "custom", "escalate_below": 5}).escalate_below == 0.99 and plan.resolve({"strategy": "custom", "token_cap": -4}).token_cap == 0
+    # a preset runs as the preset: settings left over from Custom are not used, and saving a preset keeps none
+    assert plan.resolve({"strategy": "balanced", "escalate_below": 0.7, "models": ["openai:gpt-5"]}).fingerprint() == base.fingerprint()
+    assert plan.resolve({"strategy": "custom", "escalate_below": 0.7}, {"strategy": "balanced"}).fingerprint() == base.fingerprint()
+    assert plan.clean({"strategy": "balanced", "escalate_below": 0.7}) == {"strategy": "balanced"}
     clean_env.setenv("READING_STRATEGY", "accuracy")
     assert plan.resolve({}).strategy == "accuracy"                                              # the server's default
     assert plan.resolve({"strategy": "economy"}).strategy == "economy"                          # a workspace beats it

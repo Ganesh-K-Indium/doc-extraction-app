@@ -62,10 +62,21 @@ export default function ReadingPage() {
     const mode = strategy === 'custom' ? (draft.mode ?? 'escalate') : strategy === 'economy' ? 'local' : strategy === 'accuracy' ? 'vision' : 'escalate';
     const usesLocal = mode !== 'vision';
     const usesModels = mode !== 'local';
-    const engine = draft.local_engine ?? view?.plan.local_engine ?? '';
+    // the engine a preset runs with (Custom with no engine picked runs as the preset with the same mode)
+    const presetEngine = info?.defaults.engines?.[strategy === 'custom' ? (mode === 'local' ? 'economy' : 'balanced') : strategy] ?? '';
+    const engine = draft.local_engine ?? presetEngine ?? '';
     const threshold = draft.escalate_below ?? info?.defaults.escalate_below ?? 0.85;
     const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(view?.settings ?? {}), [draft, view]);
-    const set = (patch: ReadingSettings) => { setDraft(d => ({ ...d, ...patch })); setSaved(false); };
+    // A preset runs exactly as described; changing any of its settings makes the plan Custom, keeping the mode it had.
+    const set = (patch: ReadingSettings) => {
+        setDraft(d => ({ ...d, ...(strategy === 'custom' ? {} : { strategy: 'custom', mode }), ...patch }));
+        setSaved(false);
+    };
+    const pick = (id: string) => {
+        // a preset carries no settings of its own; Custom starts from what the current choice does
+        setDraft(d => id === 'custom' ? { ...d, strategy: id, mode: d.mode ?? mode } : { strategy: id });
+        setSaved(false);
+    };
 
     const test = async (kind: 'local' | 'model', id: string) => {
         setTests(t => ({ ...t, [`${kind}:${id}`]: 'running' }));
@@ -114,12 +125,13 @@ export default function ReadingPage() {
                 <div className="rd__cards" role="radiogroup" aria-labelledby="rd-strategy">
                     {info.strategies.map(s => (
                         <label key={s.id} className={strategy === s.id ? 'rd__card rd__card--on' : 'rd__card'}>
-                            <input type="radio" name="strategy" checked={strategy === s.id} onChange={() => set({ strategy: s.id })} />
+                            <input type="radio" name="strategy" checked={strategy === s.id} onChange={() => pick(s.id)} />
                             <span className="rd__card-title">{s.label}{s.id === 'balanced' && <em> recommended</em>}</span>
                             <span className="rd__card-sub">{COST[s.id]}</span>
                             <span className="rd__card-body">{s.summary}</span>
                         </label>))}
                 </div>
+                {strategy !== 'custom' && <p className="hint">Changing any setting below switches to Custom.</p>}
                 {strategy === 'custom' && (
                     <label className="rd__field">When to use a vision model
                         <select value={mode} onChange={e => set({ mode: e.target.value })}>{MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
@@ -168,7 +180,7 @@ export default function ReadingPage() {
                         {info.local_engines.map(e => (
                             <div key={e.id} className={engine === e.id ? 'rd__row rd__row--on' : 'rd__row'}>
                                 <label className="rd__pick">
-                                    <input type="radio" name="engine" disabled={!e.ready} checked={engine === e.id} onChange={() => set({ local_engine: e.id })} />
+                                    <input type="radio" name="engine" disabled={!e.ready} checked={engine === e.id} onChange={() => { if (e.id !== engine) set({ local_engine: e.id }); }} />
                                     <span><b>{e.label}</b> <span className={`rd__chip rd__chip--${e.ready ? 'ok' : 'off'}`}>{e.ready ? 'Installed' : 'Not installed'}</span>
                                         <span className="rd__sub">{e.summary}{e.cross_checked && e.ready ? ' Its pages are checked against Tesseract before they are trusted.' : ''}</span>
                                         {!e.ready && <span className="rd__sub">Install: <code>{e.hint}</code></span>}

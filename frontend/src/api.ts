@@ -159,7 +159,7 @@ export interface Provider { id: string; label: string; cloud: boolean; ready: bo
 export interface Strategy { id: string; label: string; mode: string; summary: string }
 export interface EnginesOverview {
     local_only: boolean; llm_enabled: boolean; locked: boolean; models_dir: string; local_engines: LocalEngine[]; providers: Provider[]; strategies: Strategy[];
-    defaults: { models: string[]; escalate_below: number; plan: ReadingPlan };
+    defaults: { models: string[]; escalate_below: number; plan: ReadingPlan; engines?: Record<string, string | null> };
 }
 export interface ReadingSettings { strategy?: string; mode?: string; local_engine?: string; models?: string[]; escalate_below?: number; token_cap?: number }
 export interface ReadingView { settings: ReadingSettings; plan: ReadingPlan; strategy_default: string }

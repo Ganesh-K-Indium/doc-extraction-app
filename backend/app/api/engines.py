@@ -37,7 +37,9 @@ def overview() -> Dict[str, Any]:
     return {"local_only": config.local_only(), "llm_enabled": config.llm_enabled(), "locked": credentials.locked(),
             "models_dir": str(local.models_dir()), "local_engines": engines_, "providers": llm.providers_status(),
             "strategies": [dict(s) for s in plan.STRATEGIES],
-            "defaults": {"models": llm.default_models(), "escalate_below": plan.DEFAULT_THRESHOLD, "plan": plan.resolve().describe()}}
+            "defaults": {"models": llm.default_models(), "escalate_below": plan.DEFAULT_THRESHOLD, "plan": plan.resolve().describe(),
+                         # the local engine each preset runs with, so the page can show it before anything is saved
+                         "engines": {s["id"]: plan.resolve({"strategy": s["id"]}).local_engine for s in plan.STRATEGIES if s["id"] != "custom"}}}
 
 
 @router.get("")
