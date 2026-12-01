@@ -400,10 +400,10 @@ def merge_checkboxes(path: str, page_num: int, a: List[Dict[str, Any]], b: Optio
             cell = {"value": seen, "status": "agreed" if agrees else "review", "method": "pixel", "alternatives": [] if agrees else [str(models[0] if models else "")],
                     **({} if agrees else {"reason": "the model reading differs from the pixels"})}
         else:
-            word = printed_answer(path, page_num, src["label"])
-            if word is not None:          # no box on the page: the answer is a printed word ("Yes", "NR"), and that word is the value
-                out[key] = {"value": word, "status": "agreed", "method": "text", "alternatives": [], "label": src["label"],
-                            "section": src.get("group"), "type": "text"}
+            got = answer_at(path, page_num, src["label"])
+            if got is not None:           # no box on the page: the answer is a printed word ("Yes", "NR"), and that word is the value
+                out[key] = {"value": got[0], "status": "agreed", "method": "printed-answer", "alternatives": [], "label": src["label"],
+                            "section": src.get("group"), "type": "text", "bbox": got[1]}
                 continue
             cell = fx.model_checkbox("checkbox", ma, mb, two) or {"value": None, "status": "undetermined", "alternatives": [], "method": None}
             if two and (ca is None or cb is None):
@@ -417,6 +417,11 @@ _ANSWER = re.compile(r"^(yes|no|y|n|nr|n/?a|unknown|none|not applicable)\**$", r
 
 
 def printed_answer(path: str, page_num: int, label: str) -> Optional[str]:
+    got = answer_at(path, page_num, label)
+    return got[0] if got else None
+
+
+def answer_at(path: str, page_num: int, label: str) -> Optional[Tuple[str, List[float]]]:
     """The answer printed after a label ("Yes", "No", "NR", "N/A"), for an item a reader called a checkbox when the page draws no box
     for it: the label is a whole line of the page, and the next thing along its row is a word that is only an answer. The same words
     inside a longer line elsewhere (a table row) do not count. A footnote mark ("Yes**") is not part of the answer. None otherwise."""
@@ -439,7 +444,7 @@ def printed_answer(path: str, page_num: int, label: str) -> Optional[str]:
         mid = (y0 + y1) / 2
         row = sorted((b for b in boxes if b[0] >= x1 - 1 and b[1] <= mid <= b[3]), key=lambda b: b[0])
         if row and _ANSWER.match(row[0][4].strip()):            # the next thing along the row is the answer, nothing in between
-            return row[0][4].strip().rstrip("*")
+            return row[0][4].strip().rstrip("*"), [round(v, 2) for v in row[0][:4]]
     return None
 
 
@@ -529,6 +534,57 @@ def merge_split_rows(tables: Dict[str, List[Dict[str, Any]]]) -> int:
                 keep[twin] = full
         tables[k] = keep
     return n
+
+ROW_TOL = 5.0             # points: the cells of one table row sit on one line of the page, this close to it
+
+
+def place_row_cells(path: str, page_num: int, tables: Dict[str, List[Dict[str, Any]]]) -> int:
+    """The cells of a table row are on one line. Text that is printed twice on a page ("34.8" in two rows, a row label that is also an
+    item in a list further down) can be placed on the wrong copy, and its highlight then lands elsewhere. A cell off the line most of
+    its row agrees on is looked for again on that line only. Returns how many cells moved."""
+    moved = 0
+    for rows in tables.values():
+        for row in rows:
+            placed = [c for c in row.values() if c.get("bbox") and isinstance(c.get("value"), str) and c["value"]]
+            if len(placed) < 2:
+                continue
+            mids = sorted((c["bbox"][1] + c["bbox"][3]) / 2 for c in placed)
+            line = mids[len(mids) // 2]
+            if sum(1 for m in mids if abs(m - line) <= ROW_TOL) * 2 <= len(mids):
+                continue                                             # no line most of the row agrees on: leave it
+            for c in placed:
+                if abs((c["bbox"][1] + c["bbox"][3]) / 2 - line) <= ROW_TOL:
+                    continue
+                hit = locate.find(path, page_num, c["value"], None, (line - 3 * ROW_TOL, line + ROW_TOL))
+                if hit and abs((hit[1] + hit[3]) / 2 - line) <= ROW_TOL:
+                    c["bbox"] = hit
+                    moved += 1
+    return moved
+
+
+def drop_repeated_answers(fields: Dict[str, Dict[str, Any]], tables: Dict[str, List[Dict[str, Any]]]) -> int:
+    """A list of questions with printed answers ("Cancer  Yes", "NCD treatment and control  NR") is read as fields (see answer_at), and a
+    reader sometimes returns the same list again as a table. A row whose answer is only a word like that and whose label is already a
+    field's label is that field a second time, so it goes; and so does a table with nothing in it. Returns how many rows went."""
+    have = {_canon(c.get("label") or "") for c in fields.values() if c.get("label")}
+    n = 0
+    for k in list(tables):
+        keep = []
+        for row in tables[k]:
+            cells = list(row.values())
+            label = str(cells[0].get("value") or "") if cells else ""
+            rest = [str(c.get("value") or "").strip() for c in cells[1:]]
+            tail = _canon(label.split(":")[-1])
+            if rest and all(not v or _ANSWER.match(v) for v in rest) and any(rest) and (tail in have or _canon(label) in have):
+                n += 1
+                continue
+            keep.append(row)
+        if not keep or not any(c.get("value") not in (None, "") for r in keep for c in r.values()):
+            del tables[k]
+            continue
+        tables[k] = keep
+    return n
+
 
 def _tokens(label: Optional[str]) -> set:
     return set(re.findall(r"[a-z0-9]+", (label or "").lower()))
@@ -674,6 +730,8 @@ def uncaptured(path: str, page_num: int, fields: Dict[str, Dict[str, Any]], tabl
     if sum(printed.values()) < MIN_TABLE_NUMBERS:
         return None
     cells = [c.get("value") for c in fields.values()] + [c.get("value") for rs in tables.values() for r in rs for c in r.values()]
+    # a number that is part of a label ("2010 total population", "rate per 100 000") was read: it named a value, it is not a lost one
+    cells += [c.get("label") for c in fields.values()] + [k.replace("_", " ") for k in tables]
     got = digital._numbers([v for v in cells if isinstance(v, str)])
     found = type(got)({k: v for k, v in got.items() if len(k) >= 3 or "." in k})
     if found and sum((found & printed).values()) / sum(found.values()) < LAYER_TRUSTED:
@@ -727,6 +785,8 @@ async def discover_page(path: str, page_num: int, models: List[str], reader=None
             placed = {}
         for cell in list(fields.values()) + tcells:
             v = cell.get("value")
+            if cell.get("method") == "printed-answer" and cell.get("bbox"):
+                continue                     # placed exactly when it was read: a "Yes" searched for would land on the first "Yes" of the page
             if isinstance(v, str) and v:
                 hit = locate.find_with_text(path, page_num, v, cell.get("label"))
                 if id(cell) in placed:
@@ -744,12 +804,14 @@ async def discover_page(path: str, page_num: int, models: List[str], reader=None
             if two and cell.get("status") == "review" and not handwritten:
                 fx._prefer_page_text(cell, "text", page_alnum)
     await asyncio.to_thread(ground)
+    await asyncio.to_thread(place_row_cells, path, page_num, tables)
     for cell in list(fields.values()) + [c for rows in tables.values() for r in rows for c in r.values()]:
         cell.setdefault("bbox", None)
         cell["page"] = page_num
     if page_text is not None:                  # digital: the charts on the page are found exactly, and their text is not data
         await asyncio.to_thread(drop_figure_text, path, page_num, fields, tables)
     merge_split_rows(tables)
+    drop_repeated_answers(fields, tables)
     prune_empty_noise(fields, a["title"])
     dedupe(fields, tables)
     note = await asyncio.to_thread(uncaptured, path, page_num, fields, tables) if replies else None

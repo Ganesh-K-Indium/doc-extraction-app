@@ -73,6 +73,35 @@ def _label_continuations(documents: List[Dict[str, Any]], by_num: Dict[int, Dict
                 c.update({"label": f"{d['label']} (continued)", "by": "document"})
 
 
+def _without_chart_text(page: Dict[str, Any], layout: Any, given: List[Dict[str, Any]], figs: List[Dict[str, Any]],
+                        info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The page as the Pages tab shows it, when charts are drawn on it. The words printed in a chart (slice labels, axis ticks,
+    years) are the chart's own labels; left in the layout they join the table beside the chart into one row, and a block then covers
+    both, so a click on it lights up half the page. This view leaves them out. Reading the page's values is not affected: that uses
+    the page as built from all its words. None when the page has no drawn chart."""
+    charts = [f["bbox"] for f in figs if f.get("source") == "vector"]          # fractions of the page
+    w, h = info["size"]["width"], info["size"]["height"]
+    if not charts or not layout or not info.get("words") or not w or not h:
+        return None
+    def inside(b) -> bool:
+        cx, cy = (b[0] + b[2]) / 2 / w, (b[1] + b[3]) / 2 / h
+        return any(x0 <= cx <= x1 and y0 <= cy <= y1 for x0, y0, x1, y1 in charts)
+    outside = [wd for wd in info["words"] if not inside(wd["bbox"])]
+    if not outside or len(outside) == len(info["words"]):
+        return None
+    lay = local.build_reading([local.Word(*wd["bbox"], wd["text"]) for wd in outside], "text-layer", size=(w, h)).line_cells
+    keep = [t for t in given if not any(_overlaps(t["bbox"], c) for c in charts)]
+    try:
+        return structure.build_page(lay, tables=keep, figures=figs) if lay else None
+    except Exception:
+        logger.exception("Building the page view without chart text failed")
+        return None
+
+
+def _overlaps(a: List[float], b: List[float]) -> bool:
+    return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
+
+
 def _classify_page(text: str, structure_page: Dict[str, Any], reading: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The rules' answer for a page. When no type matches, say what the page is from its own top (its title, or a recognised kind
     such as an SEC filing or an invoice) rather than leaving a bare "Unclassified"; the type stays "unknown" so routing is unchanged."""
@@ -212,12 +241,13 @@ async def _page(path: str, work: str, n: int, models: List[str], use_llm: bool, 
             structure_page = structure.build_page(layout, tables=given, figures=figs) if layout else structure.build_from_lines(content)
             if placed is not None:
                 structure_page["positions_from"], structure_page["placement"] = positions_from, round(placed, 2)
+            shown = _without_chart_text(structure_page, layout, given, figs, info) if source == "text-layer" else None
             fillable = digital.fields_from_widgets(info["fields"], info["words"], info["size"]) if info.get("fields") and source == "text-layer" else None
             return {**base, "fillable": {"fields": fillable[0], "boxes": fillable[1]} if fillable else None,
                     "size": info["size"], "source": source, "verified": verified, "scanned": original["scanned"],
                     "has_text_layer": bool(info["words"]), "handwritten": handwritten, "page_meta": meta,
                     "classification": _classify_page(text, structure_page, reading), "text": text, "lines": out_lines,
-                    "structure": structure_page, "blocks": info["blocks"], "tables": page_tables, "form_widgets": info["widgets"], "route": route, "reading": reading}
+                    "structure": shown or structure_page, "_structure_read": structure_page if shown else None, "blocks": info["blocks"], "tables": page_tables, "form_widgets": info["widgets"], "route": route, "reading": reading}
         except Exception as e:
             logger.exception("Page %s failed", n)
             msg = str(e) if isinstance(e, ocr.OcrError) else "This page could not be read."
@@ -348,7 +378,7 @@ async def _process(path: str, progress: Optional[Progress], ocr_reader, form_rea
                 laid_out_scan = pg["source"] == "ocr-local" and not form_models and pg["structure"].get("layout")
                 if pg["source"] != "text-layer" and not laid_out_scan:
                     continue
-                blocks, size = pg["structure"]["blocks"], pg.get("size") or {}
+                blocks, size = (pg.get("_structure_read") or pg["structure"])["blocks"], pg.get("size") or {}
                 r = pg.get("reading") or {}
                 doubtful = (r.get("confidence") is not None and r["confidence"] < 0.8) or (r.get("agreement") is not None and r["agreement"] < 0.75)
                 digital_pages[n] = {"ocr": ("doubtful" if doubtful else "single") if laid_out_scan else None, "lines": [l["text"] for l in pg["lines"]],
@@ -401,6 +431,8 @@ async def _process(path: str, progress: Optional[Progress], ocr_reader, form_rea
                               "tables": f["tables"], "text": f["_text"], "template": f["_template"]} for f in forms])
     for f in forms:  # internal helpers, not part of the stored output
         f.pop("_template"), f.pop("_text")
+    for p in pages:
+        p.pop("_structure_read", None)
     progress("done", n_pages, n_pages)
     return {
         "pages": pages, "documents": documents, "forms": forms, "other_documents": others, "validation": findings,

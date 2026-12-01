@@ -403,7 +403,8 @@ async def read_figures(workspace_id: str, extraction_id: str, body: FigureRead):
         nonlocal failed
         async with sem:
             try:
-                reading = await figures.read(path, p["page"], _figure_box(p, b), b.get("labels") or [], models[0], fresh=body.force)
+                reading = await figures.read(path, p["page"], _figure_box(p, b), b.get("labels") or [], models[0], fresh=body.force,
+                                             legend=b.get("legend"))
             except Exception:
                 logger.exception("Reading figure %s of page %s failed", b.get("index"), p["page"])
                 failed += 1

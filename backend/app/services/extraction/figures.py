@@ -222,6 +222,76 @@ def _plot_labels(page: Any, b: BBox, others: List[BBox], tables: List[BBox], box
     return box, words
 
 
+SWATCH_MAX = 16.0         # points: a legend's colour key is a small filled mark...
+SWATCH_GAP = 10.0         # ...with its word just to the right of it
+LEGEND_WORDS = 22         # ...and the word is short
+COLOUR_NEAR = 0.2         # two colours this close (RGB, 0-1 each) are one colour: a swatch is often drawn a shade off its line
+
+
+def _series_colours(draws: List[Any], b: BBox) -> List[Tuple[float, float, float]]:
+    """The colours a chart draws its data in: the stroke of each plotted line, the fill of each curved slice."""
+    out: List[Tuple[float, float, float]] = []
+    for d in draws:
+        r = d.get("rect")
+        if r is None or not (b[0] - 2 <= r.x0 and r.x1 <= b[2] + 2 and b[1] - 2 <= r.y0 and r.y1 <= b[3] + 2):
+            continue
+        items = d["items"]
+        slanted = sum(1 for it in items if it[0] == "l" and abs(it[1].x - it[2].x) >= 0.5 and abs(it[1].y - it[2].y) >= 0.5)
+        curves = any(it[0] in ("c", "qu") for it in items)
+        colour = d.get("color") if slanted >= PLOT_SEGMENTS else d.get("fill") if curves else None
+        if colour and len(colour) == 3 and not any(_near_colour(colour, c) for c in out):
+            out.append(tuple(colour))
+    return out
+
+
+def _near_colour(a: Any, b: Any) -> bool:
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5 <= COLOUR_NEAR
+
+
+def _colour_name(c: Any) -> str:
+    import colorsys
+    h, l, sat = colorsys.rgb_to_hls(*c)
+    if sat < 0.18 or l < 0.12 or l > 0.92:
+        return "black" if l < 0.25 else "white" if l > 0.92 else "grey"
+    deg = h * 360
+    for top, name in ((15, "red"), (45, "orange"), (70, "yellow"), (160, "green"), (195, "teal"), (255, "blue"), (290, "purple"), (335, "pink"), (360, "red")):
+        if deg <= top:
+            return name
+    return "red"
+
+
+def _legend_for(page: Any, draws: List[Any], b: BBox) -> Optional[List[Dict[str, str]]]:
+    """A chart's legend, wherever on the page it is printed. Charts drawn side by side often share one legend under the last of them,
+    so it is matched by colour, not by place: a small filled swatch with a short word just right of it is a legend entry, and the
+    entries whose colours are the ones this chart draws its series in are this chart's legend. Two entries at least, or it is not one."""
+    colours = _series_colours(draws, b)
+    if len(colours) < 2:
+        return None
+    words = page.get_text("words")
+    entries: List[Dict[str, str]] = []
+    for d in draws:
+        r, fill = d.get("rect"), d.get("fill")
+        if r is None or not fill or len(fill) != 3 or r.width > SWATCH_MAX or r.height > SWATCH_MAX or r.width < 2 or r.height < 2:
+            continue
+        if not any(it[0] == "re" for it in d["items"]):
+            continue
+        mid = (r.y0 + r.y1) / 2
+        line = sorted((w for w in words if 0 <= w[0] - r.x1 <= SWATCH_GAP + 40 and w[1] <= mid <= w[3]), key=lambda w: w[0])
+        if not line or line[0][0] - r.x1 > SWATCH_GAP:
+            continue
+        text, last = [], r.x1
+        for w in line:
+            if w[0] - last > SWATCH_GAP:
+                break
+            text.append(w[4])
+            last = w[2]
+        label = " ".join(text).strip()
+        if label and len(label) <= LEGEND_WORDS and any(_near_colour(fill, c) for c in colours) \
+                and not any(e["label"] == label for e in entries):
+            entries.append({"label": label, "colour": _colour_name(fill)})
+    return entries if len(entries) >= 2 and len({e["colour"] for e in entries}) == len(entries) else None
+
+
 def _drawn(draws: List[Any], b: BBox) -> int:
     """How many pieces (lines, rectangles, curves) are drawn inside `b`: a boxed note has a border and little else."""
     n = 0
@@ -391,6 +461,10 @@ def find_digital(path: str, page_num: int, tables: Optional[List[Dict[str, Any]]
                 words = [x[4] for x in page.get_text("words", clip=tuple(b)) if x[4].strip()]
             f["labels"] = words[:MAX_LABELS]
             f["bbox"] = [round(v, 2) for v in b]
+            if f["source"] == "vector":
+                legend = _legend_for(page, draws, b)
+                if legend:
+                    f["legend"] = legend
             out.append(f)
     return sorted(out, key=lambda f: (round(f["bbox"][1] / 30), f["bbox"][0]))          # top to bottom, left to right within a band
 
@@ -793,12 +867,17 @@ def _clean(reply: Any) -> Dict[str, Any]:
             "connections": links or None, "text": [t for t in (s(x) for x in (r.get("text") or [])[:120]) if t], "limits": s(r.get("limits"))}
 
 
-async def read(path: str, page_num: int, box: BBox, labels: List[str], model: str, ask=None, fresh: bool = False) -> Dict[str, Any]:
+async def read(path: str, page_num: int, box: BBox, labels: List[str], model: str, ask=None, fresh: bool = False,
+               legend: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
     """Read one figure: one crop, one model, one reply. `ask(model, jpeg, prompt)` is injectable for tests. The same crop read by the
     same model is answered from memory, unless `fresh`: a person asked to read it again because the first reading was wrong."""
     jpeg = await asyncio.to_thread(crop_jpeg, path, page_num, box)
     prompt = PROMPT + ("\n\nText that code found printed on this figure (use it for labels and for any value you report as printed):\n"
                        + " | ".join(labels[:MAX_LABELS]) if labels else "")
+    if legend:                            # printed elsewhere on the page (one legend under a row of charts), matched to this one by colour
+        prompt += ("\n\nThis figure's legend, printed beside it on the page and matched to it by colour: "
+                   + "; ".join(f'the {e["colour"]} series is "{e["label"]}"' for e in legend)
+                   + ". Name each series from it.")
     key = hashlib.sha256(jpeg + model.encode() + PROMPT_VERSION.encode() + prompt.encode()).hexdigest()
     if key in _CACHE and not fresh:
         _CACHE.move_to_end(key)

@@ -78,3 +78,27 @@ def test_the_lines_under_a_lab_table_are_fields_not_rows():
     assert not any("END OF REPORT" in f or f.startswith("Flag Key") for f in firsts)
     assert len(rows) == 21
     assert got["fields"]["comment"]["value"].startswith("**Hgb of 6.5 and Hct of 19.5 reported to Dr. J Smith")
+
+
+@need(WHO)
+def test_a_cell_placed_on_another_copy_of_its_text_moves_to_its_row():
+    """"34.8" is printed in two rows and "Chronic respiratory diseases" also in a list further down: each cell goes back to its row's line."""
+    def at(text, nth=0):
+        import pymupdf
+        ws = [w for w in pymupdf.open(WHO)[0].get_text("words") if w[4] == text]
+        return list(ws[nth][:4])
+    row = {"item": {"value": "Obesity", "bbox": at("Obesity")}, "m": {"value": "31.1", "bbox": at("31.1")},
+           "f": {"value": "34.8", "bbox": at("34.8", 0)}, "t": {"value": "33.0", "bbox": at("33.0")}}
+    assert discover.place_row_cells(WHO, 1, {"t": [row]}) == 1
+    mids = [(c["bbox"][1] + c["bbox"][3]) / 2 for c in row.values()]
+    assert max(mids) - min(mids) <= discover.ROW_TOL
+
+
+def test_a_list_of_answers_returned_again_as_a_table_is_dropped():
+    fields = {"cancer": {"label": "Cancer", "value": "Yes"}, "ncd_treatment": {"label": "NCD treatment and control", "value": "NR"}}
+    c = lambda v: {"value": v}                                                           # noqa: E731
+    tables = {"policy": [{"a": c("Cancer"), "b": c("Yes**")}, {"a": c("There is funding available for: NCD treatment and control"), "b": c("NR")}],
+              "empty": [{"a": c(None), "b": c(None)}],
+              "risk": [{"a": c("Obesity"), "b": c("33.0")}]}
+    discover.drop_repeated_answers(fields, tables)
+    assert list(tables) == ["risk"]

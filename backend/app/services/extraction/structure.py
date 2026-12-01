@@ -429,7 +429,8 @@ def _take_figures(rows_in: List[List[Cell]], figs: List[Dict[str, Any]]) -> Tupl
                 kept_rows.append(rest)
         rows = kept_rows
         blocks.append({"type": "figure", "bbox": [round(v, 4) for v in f["bbox"]], "source": f.get("source"), "caption": None,
-                       "labels": labels[:80], "kind": None, "reading": None, **({"digest": f["digest"]} if f.get("digest") else {})})
+                       "labels": labels[:80], "kind": None, "reading": None, **({"digest": f["digest"]} if f.get("digest") else {}),
+                       **({"legend": f["legend"]} if f.get("legend") else {})})
     gone: set = set()
     for fb in blocks:
         x0, y0, x1, y1 = fb["bbox"]
