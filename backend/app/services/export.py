@@ -37,7 +37,10 @@ def apply_corrections(form: Dict[str, Any], corrections: Dict[str, Any]) -> Dict
     def corrected(cell: Dict[str, Any], key: str) -> Dict[str, Any]:
         c = dict(cell)
         if key in corrections:
-            c.update({"original": cell.get("value"), "value": corrections[key], "status": "corrected"})
+            # the value is replaced, not kept beside the old one. `corrected` says a person changed it (confirming a value as it stands
+            # settles it without setting that); applying the same edit again leaves it as it was
+            c.update({"value": corrections[key], "status": "corrected",
+                      "corrected": bool(cell.get("corrected")) or corrections[key] != cell.get("value")})
         return c
 
     fields = {k: corrected(c, f"{di}:{k}") for k, c in form["fields"].items()}

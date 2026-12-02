@@ -223,8 +223,11 @@ def correct_field(workspace_id: str, extraction_id: str, body: Correction):
         if not any(f["doc_index"] == body.doc_index and _has_cell(f, body.key) for f in result.get("forms", [])):
             raise HTTPException(404, "No such field.")
         corrections = {**(ex.corrections or {}), f"{body.doc_index}:{body.key}": body.value}
-        ex.corrections = corrections
-        ex.result = {**result, "stats": {**result.get("stats", {}), "needs_review": export.review_count(result, corrections)}}
+        ex.corrections = corrections                        # the log of what a person changed
+        # ...and the change itself goes into the result, so the stored JSON is the corrected one: whatever reads it sees the edit at once
+        edited = export.apply_corrections(next(f for f in result["forms"] if f["doc_index"] == body.doc_index), {f"{body.doc_index}:{body.key}": body.value})
+        forms = [edited if f["doc_index"] == body.doc_index else f for f in result["forms"]]
+        ex.result = {**result, "forms": forms, "stats": {**result.get("stats", {}), "needs_review": export.review_count({"forms": forms}, {})}}
         s.commit()
         return {"ok": True, "needs_review": ex.result["stats"]["needs_review"]}
 

@@ -329,7 +329,7 @@ def test_table_cells_can_be_corrected_and_the_workspace_count_falls(client, pdf,
     assert r.status_code == 200
     after = client.get(f"{base}/{eid}/fields.json", headers=H).json()["forms"][0]
     cell = after["tables"]["cpt"][1]["code"]
-    assert cell["value"] == "97999" and cell["status"] == "corrected" and cell["original"] == cpt[1]["code"]["value"]
+    assert cell["value"] == "97999" and cell["status"] == "corrected" and cell["corrected"] is True and "original" not in cell
     assert after["values"]["cpt"][1]["code"] == "97999"                       # the flat JSON follows the edit
     key = client.get(f"{base}/{eid}/truth.json", headers=H).json()["documents"][0]
     assert key["tables"]["cpt"][1]["code"] == "97999"                         # and so does the answer key
@@ -386,3 +386,25 @@ def test_older_extractions_get_field_types_and_choices_from_the_template(client,
     assert len(form["fields"]["member.place_of_service"]["options"]) == 11
     assert "options" not in form["fields"]["member.last_name"] and form["fields"]["member.last_name"]["type"] == "text"
     assert client.get(f"{base}/{eid}/fields.json", headers=H).json()["forms"][0]["fields"]["review_type"]["type"] == "enum"
+
+
+def test_an_edit_is_written_into_the_stored_result_and_a_confirmation_is_not_an_edit(client, pdf):
+    from app import db
+    wid = mk(client)
+    base = f"/api/workspaces/{wid}/extractions"
+    eid = up(client, wid, pdf).json()["id"]
+    wait(client, wid, eid)
+    form = client.get(f"{base}/{eid}/fields.json", headers=H).json()["forms"][0]
+    di, old = form["doc_index"], form["fields"]["member.last_name"]["value"]
+    patch = lambda v: client.patch(f"{base}/{eid}/fields", json={"doc_index": di, "key": "member.last_name", "value": v}, headers=H)
+    assert patch(old).status_code == 200                                    # confirmed as it stands: settled, but not edited
+    with db.session() as s:
+        cell = next(f for f in s.get(db.Extraction, eid).result["forms"] if f["doc_index"] == di)["fields"]["member.last_name"]
+    assert cell["status"] == "corrected" and cell["value"] == old and not cell.get("corrected")
+    assert patch("Changed").status_code == 200
+    with db.session() as s:                                                 # the stored result itself holds the edit: one value, no "original"
+        cell = next(f for f in s.get(db.Extraction, eid).result["forms"] if f["doc_index"] == di)["fields"]["member.last_name"]
+    assert cell["value"] == "Changed" and cell["corrected"] is True and "original" not in cell
+    assert patch(old).status_code == 200                                    # put back: still marked as having been edited
+    got = client.get(f"{base}/{eid}/fields.json", headers=H).json()["forms"][0]["fields"]["member.last_name"]
+    assert got["value"] == old and got["corrected"] is True

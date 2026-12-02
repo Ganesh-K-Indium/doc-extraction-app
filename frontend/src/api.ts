@@ -75,7 +75,7 @@ export interface Route { reasons: string[]; reader?: string; extractor?: string 
 export interface Doc { doc_index: number; type: string; label: string; pages: number[]; route?: Route }
 export interface Cell {
     value: string | string[] | boolean | null; status: Status; alternatives: string[]; reason?: string;
-    method?: string | null; bbox: BBox | null; page: number; original?: unknown; label?: string; section?: string | null;
+    method?: string | null; bbox: BBox | null; page: number; corrected?: boolean; label?: string; section?: string | null;
     /** Set when a third reading settled a disagreement between the two readers. */
     settled_by?: string;
     type?: string; options?: string[];

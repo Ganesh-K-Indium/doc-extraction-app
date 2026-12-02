@@ -12,7 +12,7 @@ export const isBlank = (c: Cell) => c.value === null || c.value === undefined ||
 
 /** What the reviewer sees for a value's state. */
 export function stateOf(c: Cell): { key: 'done' | 'quiet' | 'flag'; text: string } {
-    if (c.status === 'corrected') return { key: 'done', text: display(c.value) === display(c.original as Cell['value']) ? 'Confirmed' : 'Edited' };
+    if (c.status === 'corrected') return { key: 'done', text: c.corrected ? 'Edited' : 'Confirmed' };
     switch (c.status) {
         case 'agreed':
             if (c.settled_by) return { key: 'done', text: 'Settled by a third reading' };
@@ -24,7 +24,7 @@ export function stateOf(c: Cell): { key: 'done' | 'quiet' | 'flag'; text: string
     }
 }
 
-export const isEdited = (c: Cell) => c.status === 'corrected' && display(c.value) !== display(c.original as Cell['value']);
+export const isEdited = (c: Cell) => c.status === 'corrected' && !!c.corrected;
 
 /** An alternative reading arrives as text; a yes/no or multi-choice value must be corrected with its own type. */
 export function typedLike(cell: Cell, text: string): Value {
@@ -72,7 +72,7 @@ export function matches(c: Cell, key: string, filter: Filter, query: string): bo
 
 /** Apply an edit to a copy of the form, the way the server will (so the screen updates before the round trip ends). */
 export function withEdit(form: Form, key: string, value: Value): Form {
-    const edit = (c: Cell): Cell => ({ ...c, original: c.original ?? c.value, value, status: 'corrected' });
+    const edit = (c: Cell): Cell => ({ ...c, value, status: 'corrected', corrected: !!c.corrected || display(value) !== display(c.value) });
     if (key in form.fields) return { ...form, fields: { ...form.fields, [key]: edit(form.fields[key]) }, values: { ...form.values, [key]: value } };
     const m = CELL.exec(key);
     if (!m?.groups) return form;
