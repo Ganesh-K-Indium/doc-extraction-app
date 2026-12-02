@@ -56,7 +56,33 @@ def find_with_text(path: str, page_num: int, value: str, label: Optional[str] = 
     None. When the value occurs more than once (the same Tax ID in two blocks) the occurrence nearest the field's
     `label` wins. The page text is what Tesseract (or the PDF) actually holds, so a caller can tell an exact match
     from a near one."""
-    words = [w for w in page_words(path, page_num) if _in_band(w, band)]
+    return search(page_words(path, page_num), value, label, band)
+
+
+def words_from_cells(cells, size) -> List[Tuple[float, float, float, float, str]]:
+    """The words of a page laid out as rows of (text, x0, y0, x1, y1) runs, in fractions of the page, as boxes in points. A run is cut
+    into its words in proportion to their letters: close enough to put a highlight on one word of a run."""
+    w, h = size.get("width") or 0, size.get("height") or 0
+    out: List[Tuple[float, float, float, float, str]] = []
+    for row in cells or []:
+        for text, x0, y0, x1, y1 in row:
+            parts = text.split()
+            if not parts or not w or not h:
+                continue
+            total = sum(len(t) for t in parts) + len(parts) - 1
+            at = 0
+            for t in parts:
+                a = x0 + (x1 - x0) * at / total
+                at += len(t)
+                out.append((a * w, y0 * h, (x0 + (x1 - x0) * at / total) * w, y1 * h, t))
+                at += 1
+    return out
+
+
+def search(all_words, value: str, label: Optional[str] = None,
+           band: Tuple[float, float] = (0.0, 1e9)) -> Optional[Tuple[List[float], str, float]]:
+    """`find_with_text` over any list of words (x0, y0, x1, y1, text), not only a PDF's text layer."""
+    words = [w for w in all_words if _in_band(w, band)]
     target = alnum(value)
     if not words or not target:
         return None
@@ -94,28 +120,67 @@ def in_order(path: str, page_num: int, region: List[float], values: List[str]) -
     def norm(t: str) -> str:
         return alnum(t) or "".join(t.split())              # "%" or "-" has no letters or digits: compare it as printed
     toks = [norm(w[4]) for w in ws]
+    marks = [not alnum(w[4]) for w in ws]                  # a lone symbol ("×", "·", "–"): the value may or may not spell it
 
-    def match(v: str, start: int) -> Optional[Tuple[int, int]]:
+    def match(v: str, start: int) -> Optional[Tuple[List[int], bool]]:
+        """The words of the next printed run that spells `v`: (their indexes, whether they are one unbroken run)."""
         target = norm(v)
         if not target:
             return None
+        symbolic = not alnum(v)                            # a value made of marks is compared mark for mark
+        reach = max(8, 2 * len(v.split()) + 2)             # a long cell is many words
         for i in range(start, len(ws)):
-            acc = ""
-            for j in range(i, min(len(ws), i + 8)):
+            if marks[i] and not symbolic:
+                continue
+            acc, used = "", []
+            for j in range(i, min(len(ws), i + reach)):
+                if marks[j] and not symbolic:
+                    continue                               # the page prints a symbol the cell's text drops (or the reverse)
                 acc += toks[j]
+                used.append(j)
                 if acc == target:
-                    return i, j + 1
+                    return used, True
                 if not target.startswith(acc):
                     break
+        return None
+
+    def scattered(v: str, start: int) -> Optional[List[int]]:
+        """A cell of several lines: the words of the line above and the line below are the cell's, with the words of the cells
+        beside it between them. Take the cell's words in order, down from its first word, keeping to the column that word starts."""
+        want = [norm(t) for t in v.split()]
+        want = [t for t in want if t]
+        if len(want) < 3:
+            return None
+        for i in range(start, len(ws)):
+            if toks[i] != want[0]:
+                continue
+            left, got = ws[i][0], [i]
+            k = 1
+            for j in range(i + 1, min(len(ws), i + 1 + 8 * len(want))):
+                if k == len(want):
+                    break
+                if toks[j] != want[k] or ws[j][0] < left - 3:
+                    continue
+                if ws[j][1] > ws[got[-1]][3] - 1 and abs(ws[j][0] - left) > 8:
+                    continue                               # on a line below, a word of this cell starts at the cell's left edge
+                got.append(j)
+                k += 1
+            if k == len(want):
+                return got
         return None
 
     out: List[Optional[List[float]]] = []
     cursor = 0
     for v in values:
-        hit = match(v, cursor) or (match(v, 0) if v.strip() else None)
-        if hit and match(v, cursor):
-            cursor = hit[1]
-        out.append(_union(ws[hit[0]:hit[1]]) if hit else None)
+        near = match(v, cursor) if v.strip() else None
+        hit = near or (match(v, 0) if v.strip() else None)
+        spread = None if hit or not v.strip() else (scattered(v, cursor) or scattered(v, 0))
+        if near:
+            cursor = near[0][-1] + 1
+        elif spread:
+            cursor = spread[0] + 1
+        pick = hit[0] if hit else spread
+        out.append(_union([ws[k] for k in pick]) if pick else None)
     return out
 
 

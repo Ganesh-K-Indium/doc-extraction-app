@@ -547,11 +547,40 @@ def _emit_grid(g, words: "List[Word]") -> "List[Dict[str, Any]]":
     return [t]
 
 
-def _tables(page, page_num: int, noise=lambda w: False, shown=lambda w: w[4]) -> List[Dict[str, Any]]:
+def _split_at_rules(chunks: "List[Word]", g) -> "List[Word]":
+    """Runs of text a reader gave as one piece, cut where a ruled column line passes through them: a run that crosses a rule is two
+    cells' text. The cut falls on the word boundary nearest where the rule is, in proportion to the letters."""
+    xs = sorted({c[0] for c in g.cells} | {c[2] for c in g.cells})
+    out: "List[Word]" = []
+    for x0, y0, x1, y1, text in chunks:
+        parts, left = text.split(), x0
+        cuts = [x for x in xs if x0 + 1 < x < x1 - 1]
+        if len(parts) < 2 or not cuts or x1 <= x0:
+            out.append((x0, y0, x1, y1, text))
+            continue
+        total = sum(len(w) for w in parts) + len(parts) - 1
+        seen, edges = 0, []
+        for w in parts[:-1]:
+            seen += len(w) + 1
+            edges.append(x0 + (x1 - x0) * seen / total)
+        bounds = sorted({min(range(len(edges)), key=lambda k: abs(edges[k] - x)) for x in cuts})
+        start = 0
+        for b in bounds + [len(parts) - 1]:
+            piece = parts[start:b + 1]
+            if piece:
+                a = x0 if start == 0 else x0 + (x1 - x0) * sum(len(w) + 1 for w in parts[:start]) / total
+                z = x1 if b == len(parts) - 1 else x0 + (x1 - x0) * (sum(len(w) + 1 for w in parts[:b + 1]) - 1) / total
+                out.append((a, y0, z, y1, " ".join(piece)))
+            start = b + 1
+    return out
+
+
+def _tables(page, page_num: int, noise=lambda w: False, shown=lambda w: w[4], read: "Optional[List[Word]]" = None) -> List[Dict[str, Any]]:
     """Tables on a page. A table drawn with ruling lines is read from its rules: the lines say exactly where the cells are,
     including cells that span rows (datasheets, forms with boxes). A table without rules (statements, schedules) comes from
     the word-position extractor (ported from the SEC pipeline), which keeps column alignment; PyMuPDF's generic
-    find_tables() is the fallback for text-only tables it rejects."""
+    find_tables() is the fallback for text-only tables it rejects. `read`, for a scan, is the text a better reader gave the page
+    (runs of text with their boxes, in points): a ruled grid's cells are filled from it instead of from the scan's own OCR layer."""
     out: List[Dict[str, Any]] = []
     lwords = [(w[0], w[1], w[2], w[3], shown(w)) for w in page.get_text("words") if w[4].strip() and not noise(w)]
     try:
@@ -566,7 +595,7 @@ def _tables(page, page_num: int, noise=lambda w: False, shown=lambda w: w[4]) ->
         for g in page.find_tables(strategy="lines_strict").tables:
             if _vertical_rules(draws, g.bbox) < max(2, g.col_count - 1):
                 continue
-            made = _emit_grid(g, words)
+            made = _emit_grid(g, _split_at_rules(read, g) if read else words)
             if made:
                 out = [t for t in out if _overlap(t["bbox"], round_rect(g.bbox)) < 0.5]       # the ruled grid replaces what the extractor made of the same area
                 out += made
@@ -575,7 +604,7 @@ def _tables(page, page_num: int, noise=lambda w: False, shown=lambda w: w[4]) ->
         grids = drawn_grids.find_grids(page, words, rules)      # cells drawn as separate strokes, which the library does not see as a table
         if rules:
             for g in grids:                                     # the rules of a scanned table are its ruled grid, as for a digital page: it replaces what the word reader made
-                made = _emit_grid(g, words)
+                made = _emit_grid(g, _split_at_rules(read, g) if read else words)
                 if made:
                     out = [t for t in out if _overlap(t["bbox"], round_rect(g.bbox)) < 0.5]
                     out += made
@@ -588,7 +617,7 @@ def _tables(page, page_num: int, noise=lambda w: False, shown=lambda w: w[4]) ->
                 continue
             if not titled:
                 g.title = g.title_bar = None
-            made = _emit_grid(g, words)
+            made = _emit_grid(g, _split_at_rules(read, g) if read else words)
             if made:
                 out = [t for t in out if _overlap(t["bbox"], box) < 0.3]
                 out += made
@@ -610,6 +639,26 @@ def _tables(page, page_num: int, noise=lambda w: False, shown=lambda w: w[4]) ->
     except Exception:
         pass
     return out
+
+
+def scan_tables(path: str, page_num: int, cells: "List[List[Tuple[str, float, float, float, float]]]", size: Dict[str, Any],
+                found: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The tables of a scanned page again, with the cells of each ruled grid read from `cells` (the page's layout as rows of
+    (text, x0, y0, x1, y1) in fractions of the page, from the engine that read it best) rather than from the OCR layer, whose text
+    is rougher. The same rules give the same tables; if they do not, `found` (the first reading) is returned unchanged."""
+    w, h = size.get("width"), size.get("height")
+    if not cells or not w or not h:
+        return found
+    read = [(c[1] * w, c[2] * h, c[3] * w, c[4] * h, c[0]) for row in cells for c in row if c[0].strip()]
+    try:
+        with FITZ_LOCK, open_pdf(path) as pdf:
+            page = pdf[page_num - 1]
+            again = _tables(page, page_num, _noise(page), lambda x: x[4], read)
+    except Exception:
+        return found
+    same = len(again) == len(found) and all(a.get("method") == b.get("method") and all(abs(p - q) < 1.5 for p, q in zip(a["bbox"], b["bbox"]))
+                                            for a, b in zip(again, found))
+    return again if same else found
 
 
 def scanned_pages(path: str) -> "set[int]":

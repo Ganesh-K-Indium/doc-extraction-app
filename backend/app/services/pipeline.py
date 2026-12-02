@@ -187,6 +187,23 @@ async def _page(path: str, work: str, n: int, models: List[str], use_llm: bool, 
             if source == "text-layer" and info["words"]:
                 layout = local.build_reading([local.Word(*w["bbox"], w["text"]) for w in info["words"]], "text-layer",
                                              size=(info["size"]["width"], info["size"]["height"])).line_cells
+            placed, positions_from = None, None
+            if not layout and source in ("ocr", "ocr-local"):
+                # a vision model's text has no positions: borrow them from a local reading of the same page, when the two match well.
+                # The local engine that escalated the page is the better reference; Tesseract's layer is always there as the other.
+                refs = [(reference, "local engine")] if reference else []
+                if info["words"] and info["size"]["width"]:
+                    refs.append((local.build_reading([local.Word(*w["bbox"], w["text"]) for w in info["words"]], "tesseract",
+                                                     size=(info["size"]["width"], info["size"]["height"])).line_cells, "tesseract"))
+                for ref, name in refs:
+                    got = align.place(raw, ref) if ref else None
+                    if got:
+                        layout, placed, positions_from = got[0], got[1], name
+                        break
+            if source in ("ocr", "ocr-local") and layout and info["tables"]:
+                # the rules found in the picture give the tables' cells; their text is read from the page's best reading, not Tesseract's rougher layer,
+                # so a ruled table and the page's own layout agree and the layout's rows are taken into the table instead of standing beside it
+                info["tables"] = await asyncio.to_thread(pdf_pages.scan_tables, work, n, layout, info["size"], info["tables"])
             # figures: pictures, charts and drawings, found by code (no model); reading one is a separate, requested step
             figs: List[Dict[str, Any]] = []
             page_tables = info["tables"]
@@ -224,20 +241,7 @@ async def _page(path: str, work: str, n: int, models: List[str], use_llm: bool, 
                     # the extractor reads tables of amounts; a table of names and codes is found better from the layout (structure.py)
                     if lt and digital.is_amount_table(t):
                         given.append({"bbox": [t["bbox"][0] / w, t["bbox"][1] / h, t["bbox"][2] / w, t["bbox"][3] / h], "columns": lt["columns"],
-                                      "rows": lt["rows"], "method": lt["method"], "all_rows": t.get("rows")})
-            placed, positions_from = None, None
-            if not layout and source in ("ocr", "ocr-local"):
-                # a vision model's text has no positions: borrow them from a local reading of the same page, when the two match well.
-                # The local engine that escalated the page is the better reference; Tesseract's layer is always there as the other.
-                refs = [(reference, "local engine")] if reference else []
-                if info["words"] and info["size"]["width"]:
-                    refs.append((local.build_reading([local.Word(*w["bbox"], w["text"]) for w in info["words"]], "tesseract",
-                                                     size=(info["size"]["width"], info["size"]["height"])).line_cells, "tesseract"))
-                for ref, name in refs:
-                    got = align.place(raw, ref) if ref else None
-                    if got:
-                        layout, placed, positions_from = got[0], got[1], name
-                        break
+                                      "rows": lt["rows"], "method": lt["method"], "all_rows": t.get("rows"), "measured_in_scan": scan_layer})
             structure_page = structure.build_page(layout, tables=given, figures=figs) if layout else structure.build_from_lines(content)
             if placed is not None:
                 structure_page["positions_from"], structure_page["placement"] = positions_from, round(placed, 2)
@@ -247,13 +251,57 @@ async def _page(path: str, work: str, n: int, models: List[str], use_llm: bool, 
                     "size": info["size"], "source": source, "verified": verified, "scanned": original["scanned"],
                     "has_text_layer": bool(info["words"]), "handwritten": handwritten, "page_meta": meta,
                     "classification": _classify_page(text, structure_page, reading), "text": text, "lines": out_lines,
-                    "structure": shown or structure_page, "_structure_read": structure_page if shown else None, "blocks": info["blocks"], "tables": page_tables, "form_widgets": info["widgets"], "route": route, "reading": reading}
+                    "structure": shown or structure_page, "_structure_read": structure_page if shown else None,
+                    "_layout": layout if source in ("ocr", "ocr-local") else None, "blocks": info["blocks"], "tables": page_tables, "form_widgets": info["widgets"], "route": route, "reading": reading}
         except Exception as e:
             logger.exception("Page %s failed", n)
             msg = str(e) if isinstance(e, ocr.OcrError) else "This page could not be read."
             return {**base, "size": None, "source": "failed", "verified": False, "scanned": False, "has_text_layer": False, "handwritten": False,
                     "page_meta": {}, "classification": {"type": "unknown", "label": "Unreadable", "confidence": 0.0},
                     "text": "", "lines": [], "structure": {"blocks": [], "entities": [], "layout": False}, "blocks": [], "tables": [], "form_widgets": [], "route": None, "reading": {}, "error": msg}
+
+
+def _cells_of(forms: List[Dict[str, Any]]) -> Iterable[Dict[str, Any]]:
+    for f in forms:
+        yield from f["fields"].values()
+        for rows in f["tables"].values():
+            for row in rows:
+                yield from row.values()
+
+
+def _ground_from_layout(forms: List[Dict[str, Any]], by_num: Dict[int, Dict[str, Any]], work: str) -> int:
+    """A value with no place on the page yet is looked for once more. Boxes are found in the work PDF's text layer, which on a scan is
+    Tesseract's: a word it missed or misread leaves a value the models read correctly with no highlight. The page's layout (the local engine's
+    reading, or the model's text placed on it) is a second record of where each word is, so the value is searched for there. A value
+    that is a list (a choice among several) is placed by its items. Nothing is guessed: the same match the first search needs."""
+    from app.services.reading import locate
+    found = 0
+    words: Dict[int, List[Any]] = {}
+    for cell in _cells_of(forms):
+        v = cell.get("value")
+        if cell.get("bbox") or cell.get("status") == "empty" or not v or isinstance(v, bool):
+            continue
+        n = cell.get("page")
+        pg = by_num.get(n) if n else None
+        if not pg or pg.get("source") == "failed":
+            continue
+        items = [str(x) for x in v if str(x).strip()] if isinstance(v, (list, tuple)) else [str(v)]
+        if not items:
+            continue
+        boxes = []
+        for item in items:
+            hit = locate.find_with_text(work, n, item, cell.get("label")) if isinstance(v, (list, tuple)) else None     # a list was never searched as its items
+            if hit is None and pg.get("_layout"):
+                if n not in words:
+                    words[n] = locate.words_from_cells(pg["_layout"], pg.get("size") or {})
+                hit = locate.search(words[n], item, cell.get("label"))
+            if hit:
+                boxes.append(hit[0])
+        if boxes and (len(boxes) == len(items) or len(items) == 1):
+            cell["bbox"] = [round(min(b[0] for b in boxes), 2), round(min(b[1] for b in boxes), 2),
+                            round(max(b[2] for b in boxes), 2), round(max(b[3] for b in boxes), 2)]
+            found += 1
+    return found
 
 
 async def process(path: str, progress: Optional[Progress] = None, ocr_reader=None, form_reader=None, model_ask=None,
@@ -431,8 +479,13 @@ async def _process(path: str, progress: Optional[Progress], ocr_reader, form_rea
                               "tables": f["tables"], "text": f["_text"], "template": f["_template"]} for f in forms])
     for f in forms:  # internal helpers, not part of the stored output
         f.pop("_template"), f.pop("_text")
+    try:
+        await asyncio.to_thread(_ground_from_layout, forms, by_num, work)
+    except Exception:
+        logger.exception("Placing the remaining values from the page layout failed")
     for p in pages:
         p.pop("_structure_read", None)
+        p.pop("_layout", None)
     progress("done", n_pages, n_pages)
     return {
         "pages": pages, "documents": documents, "forms": forms, "other_documents": others, "validation": findings,

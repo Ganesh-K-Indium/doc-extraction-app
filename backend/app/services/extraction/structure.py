@@ -500,6 +500,12 @@ def build_page(rows_in: List[List[Cell]], has_layout: bool = True, tables: Optio
         if not inside or not t.get("rows"):
             continue
         top = min(r.y0 for r in inside)                     # the table starts at its first row, not at the edge of its box
+        if t.get("measured_in_scan"):
+            # Rules found in a scan's picture hold their cells' text whatever the OCR made of it: a row inside them that reads a little
+            # differently from the table's own text (two engines never read a page the same way) is still the table's row. Left out, it
+            # would be rebuilt as a second table over the first.
+            inside += [r for r in rows if r not in inside and r.kind != "figure" and top - 0.002 <= (r.y0 + r.y1) / 2 <= y1 + 0.002
+                       and r.x0 >= x0 - 0.02 and r.x0 <= x1]
         marker = _Row([("", x0, top, x1, top + 0.001)])
         marker.kind, marker.table = "given", _given_table(t)
         items = _box_table_items(marker.table)
