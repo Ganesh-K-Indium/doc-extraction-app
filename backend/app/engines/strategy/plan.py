@@ -56,7 +56,7 @@ class Plan:
 
     @property
     def read_models(self) -> List[str]:
-        from app.services.reading import ocr
+        from app.services.pdf.reading import ocr
         return list(self.models) or ocr.configured_models()
 
     @property

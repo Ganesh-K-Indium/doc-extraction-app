@@ -1,9 +1,9 @@
 """A table is shown once, and a value gets a box wherever the page prints it (locate.py, structure.py, pipeline._ground_from_layout)."""
 import pymupdf as fitz
 
-from app.services import pipeline
-from app.services.extraction import structure as st
-from app.services.reading import locate, pdf_pages
+from app.services.pdf import pipeline
+from app.services.pdf.extraction import structure as st
+from app.services.pdf.reading import locate, pdf_pages
 
 
 def row(y, *cells, h=0.012):

@@ -3,10 +3,10 @@ import asyncio
 
 import pymupdf as fitz
 
-from app.services import pipeline
-from app.services.documents import template_draft
-from app.services.extraction import structure
-from app.services.reading import pdf_pages
+from app.services.pdf import pipeline
+from app.services.pdf import blank_form
+from app.services.pdf.extraction import structure
+from app.services.pdf.reading import pdf_pages
 
 
 def _row(text, x0=0.1, y=0.1):
@@ -109,7 +109,7 @@ def test_a_blank_form_draft_lists_a_header_repeated_on_every_page_once_and_a_que
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "blank.pdf")
         doc = pymupdf.open(); doc.new_page(); doc.new_page(); doc.save(path)
-        drafted = asyncio.run(template_draft.draft_from_blank(path, ["m"], reader=reader))
+        drafted = asyncio.run(blank_form.draft_from_blank(path, ["m"], reader=reader))
     labels = [f["label"] for s in drafted["template"]["sections"] for f in s["fields"]]
     assert labels.count("Patient Name") == 1 and labels.count("Smoker?") == 1 and "Occupation" in labels
 
@@ -160,7 +160,7 @@ def test_labels_stacked_over_two_lines_make_the_columns_and_values_go_under_thei
 
 
 def test_a_box_of_ticks_and_a_box_of_labels_are_not_tables():
-    from app.services.extraction import digital
+    from app.services.pdf.extraction import digital
     ticks = {"headers": ["☐ heart disease", "☐ asthma"], "rows": [["☐ polio", "☐ gout"], ["☐ stroke", "☐ seizure"]]}
     labels = {"headers": ["Patient Name:", "MR#:"], "rows": [["DATE:", ""]]}
     notes = {"headers": ["The amount applied to the", "deductible on this claim"], "rows": [["off by the provider or a", "charge the patient is"]]}
@@ -170,13 +170,13 @@ def test_a_box_of_ticks_and_a_box_of_labels_are_not_tables():
 
 
 def test_a_table_is_not_named_after_an_address_or_a_barcode():
-    from app.services.extraction import digital
+    from app.services.pdf.extraction import digital
     lines = ["PO BOX 000", "IIIIIIIIIIIIIIIIIIIIII", "QUERIES: [Comments]", "Dates of Service  Total"]
     assert digital.table_title(lines, "Dates of Service") is None
 
 
 def test_a_box_of_label_cells_gives_its_pairs_even_when_a_value_has_two_parts():
-    from app.services.extraction import digital
+    from app.services.pdf.extraction import digital
     t = {"rows": [["SPEC #:", "223456", "", "Collection Date/Time:", "", "02/10/14", "14:30"], ["", "", "", "Received Date/Time:", "", "02/10/14", "15:00"],
                   ["SPECIMEN:", "Whole blood", "", "", "", "", ""]]}
     assert digital._box_pairs(t) == [("SPEC #", "223456"), ("Collection Date/Time", "02/10/14 14:30"), ("Received Date/Time", "02/10/14 15:00"), ("SPECIMEN", "Whole blood")]
@@ -190,7 +190,7 @@ def test_a_models_pick_of_a_type_must_be_named_by_the_page():
 
 
 def test_numbers_in_callout_circles_do_not_count_against_a_table(tmp_path):
-    from app.services.extraction import digital
+    from app.services.pdf.extraction import digital
     doc = fitz.open()
     page = doc.new_page()
     page.insert_text((60, 100), "Result 6.9", fontname="helv", fontsize=10)
@@ -204,7 +204,7 @@ def test_numbers_in_callout_circles_do_not_count_against_a_table(tmp_path):
 
 
 def test_a_heading_with_its_instruction_is_not_a_value_and_a_label_amount_list_is_not_a_table():
-    from app.services.extraction import digital
+    from app.services.pdf.extraction import digital
     assert digital._instruction("ALLERGIES", "(include allergies to medications, dyes)")
     assert not digital._instruction("Allergies", "(none)") and not digital._instruction("TOTAL", "189.45")
     note = {"headers": ["Column 1", "Column 2", "Column 3"], "rows": [["could be a discount", "you have a question", ""], ["off by the", "deductible on this claim", "x"]]}
@@ -213,7 +213,7 @@ def test_a_heading_with_its_instruction_is_not_a_value_and_a_label_amount_list_i
 
 def test_the_lab_report_results_table_is_named_by_its_first_line():
     import os
-    from app.services.extraction import digital
+    from app.services.pdf.extraction import digital
     path = os.path.join(os.path.dirname(__file__), "..", "..", "sample_data", "healthcare", "clinical", "lab_cbc_sample_report_testing_com.pdf")
     if not os.path.exists(path):
         return

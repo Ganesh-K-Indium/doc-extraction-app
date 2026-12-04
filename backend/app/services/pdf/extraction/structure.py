@@ -21,14 +21,12 @@ MAX_CELL_CHARS = 48        # cells longer than this are running text, not table 
 BIG_HEADING = 1.25         # a line this much taller than the page's usual text is a heading
 PARAGRAPH_GAP = 1.0        # a gap above this many line heights starts a new paragraph
 
-_LABEL = re.compile(r"^\s*([A-Z#][^:|]{0,48}?)\s*:\s*(.*)$")
 _LIST = re.compile(r"^\s*([•●▪◦*\-]|\d{1,2}[.)]|[A-Za-z][.)])\s+(\S.*)$")
 _SENTENCE_END = re.compile(r"[.!?]\s*$")
 # "1 Features", "5.3 Recommended Operating Conditions": a section number and a short title in capitals-and-small-words
 _NUMBERED = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3})\s+([A-Z][\w&/'\-,]*(?:\s+(?:[A-Z0-9][\w&/'\-,()]*|of|and|the|for|in|to|on|or|a|an|with|by|at|per|vs\.?)){0,9})$")
 
-_CHECKED, _EMPTY = "☑☒✔✓■", "☐□"
-_GLYPH = re.compile("([" + re.escape(_CHECKED + _EMPTY) + "])")
+from app.services.common.boxes import CHECKED as _CHECKED, EMPTY as _EMPTY, GLYPH as _GLYPH, LABEL as _LABEL, box_items as _box_items, label_value as _label_value   # noqa: E402,F401  (shared with Word)
 _CAPTION = re.compile(r"^\(\s*[^()]{2,45}\)$")
 _PAGE_NUMBER = re.compile(r"^(?:page\s*)?\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?$", re.I)
 # "Commission File Number 001-37845", "For the Quarterly Period Ended March 31, 2026": a short label, then an id or a date, no colon
@@ -37,14 +35,7 @@ _DATE = r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \
 _LABEL_THEN_DATE = re.compile(r"^(?P<label>[A-Z][A-Za-z.&'/\- ]{5,60}?)\s+(?P<value>" + _DATE + r")$")
 _SMALL = {"of", "the", "and", "for", "in", "to", "a", "an", "on", "or"}
 
-_ENTITIES: List[Tuple[str, "re.Pattern[str]"]] = [
-    ("email", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")),
-    ("url", re.compile(r"\bhttps?://\S+|\bwww\.\S+", re.I)),
-    ("date", re.compile(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \d{1,2},? \d{4}\b|\b\d{4}-\d{2}-\d{2}\b", re.I)),
-    ("amount", re.compile(r"[$€£]\s?\d[\d,]*(?:\.\d{1,2})?|\b\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\b")),
-    ("percent", re.compile(r"\b\d+(?:\.\d+)?\s?%")),
-    ("phone", re.compile(r"(?<!\d)\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}(?!\d)")),
-]
+from app.services.common.entities import ENTITIES as _ENTITIES   # noqa: E402  (one list for PDF and Word)
 
 
 def _box(cells: List[Cell]) -> List[float]:
@@ -96,47 +87,6 @@ def _label_tail(text: str) -> Optional[Tuple[str, str]]:
             if 2 <= len(label.split()) <= 7 and not re.search(r"\d", label):
                 return label, m.group("value").strip()
     return None
-
-
-def _box_items(text: str) -> List[Dict[str, Any]]:
-    """Check boxes in one line of text: "☒ Option text", or "Option ☒ Other option ☐", or "... days. Yes ☒ No ☐"."""
-    parts = _GLYPH.split(text.replace(" | ", "  "))
-    if len(parts) < 3:
-        return []
-    items: List[Dict[str, Any]] = []
-    before = parts[0].strip()
-    labels_after = [p.strip() for p in parts[2::2]]
-    if before and before.endswith((":", "?")) and labels_after and all(labels_after):
-        # "Flu Vaccine: o Yes o No": a question, then each box with its own option; the question names the group
-        tail = re.compile(r"\s+(?:[Ii]f\b.*|[A-Z][A-Za-z ]{1,20}:.*)$")          # what follows the last option ("... If yes, when?", "... Dose:") is a blank of its own
-        return [{"label": tail.sub("", parts[i + 1].strip()) or parts[i + 1].strip(), "checked": parts[i] in _CHECKED, "group": before.rstrip(":").strip()}
-                for i in range(1, len(parts), 2)]
-    if not before:                                           # the box comes first: the option's text follows it
-        for i in range(1, len(parts), 2):
-            label = parts[i + 1].strip() if i + 1 < len(parts) else ""
-            if label:
-                items.append({"label": label, "checked": parts[i] in _CHECKED})
-        return items
-    for i in range(1, len(parts), 2):                        # the option's text comes first: it ends at the box
-        raw = parts[i - 1].strip()
-        if i == 1:
-            sentences = re.split(r"(?<=[.:;?!])\s+", raw)
-            raw = sentences[-1] if sentences else raw                  # "Yes" in "...the past 90 days. Yes"; a long sentence stays whole
-            if len(raw) > 140:
-                raw = raw[:137].rsplit(" ", 1)[0] + "..."
-        if raw:
-            items.append({"label": raw, "checked": parts[i] in _CHECKED})
-    return items
-
-
-def _label_value(text: str) -> Optional[Tuple[str, str]]:
-    m = _LABEL.match(text)
-    if not m:
-        return None
-    label, value = m.group(1).strip(" *"), m.group(2).strip()
-    if len(label.split()) > 7 or value.startswith("//") or not re.search(r"[A-Za-z]", label):
-        return None
-    return label, value
 
 
 def _pairs(cells: List[Cell]) -> List[Dict[str, Any]]:
@@ -458,8 +408,8 @@ def build_page(rows_in: List[List[Cell]], has_layout: bool = True, tables: Optio
     """{"blocks": [...], "entities": [...], "layout": bool} for one page given its rows of cells.
     Fax transmission stamps are not content and are left out. `tables` are tables another extractor already found
     (bbox as page fractions, columns, rows): the rows they cover are not rebuilt, the table takes their place."""
-    from app.services.reading import pdf_pages
-    from app.services.extraction import figures as figs_mod
+    from app.services.pdf.reading import pdf_pages
+    from app.services.pdf.extraction import figures as figs_mod
     figs = [f for f in (figures or []) if has_layout]
     fig_blocks: List[Dict[str, Any]] = []
     if figs:

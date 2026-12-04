@@ -14,7 +14,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.services.docx import views
-from app.services.extraction.structure import _ENTITIES as ENTITY_PATTERNS
+from app.services.common.entities import ENTITIES as ENTITY_PATTERNS
 
 PAIR_RATIO = 0.55           # two differing paragraphs this alike are one paragraph, edited
 PAIR_WINDOW = 12            # ...looked for among this many following ones

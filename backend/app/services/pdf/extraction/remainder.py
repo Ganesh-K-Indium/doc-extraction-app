@@ -18,7 +18,8 @@ import re
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
 
-from app.services.extraction import discover, normalize as N
+from app.services.common import normalize as N
+from app.services.pdf.extraction import discover
 from app.services.quality import validation
 
 LABEL_COVER = 0.9

@@ -10,9 +10,9 @@ from app import config
 from app.engines.strategy import ladder, plan
 from app.engines.providers import llm
 from app.engines.ocr import local
-from app.services.reading import ocr, pdf_pages
-from app.services import pipeline
-from app.services.reading.tess import available as tess_available
+from app.services.pdf.reading import ocr, pdf_pages
+from app.services.pdf import pipeline
+from app.services.pdf.reading.tess import available as tess_available
 from app.services.usage_tracker import track_usage
 from tests.test_api import H, mk, reload_app, wait
 
@@ -788,7 +788,7 @@ def test_balanced_plan_reads_a_clean_scan_without_any_vision_call(tmp_path, clea
     async def form(model, jpeg, prompt):
         structuring.append(jpeg is None)               # text-only reads have no image
         return {"title": "Invoice", "checkboxes": [], "tables": [], "fields": [{"label": "Invoice No", "value": "48213"}, {"label": "Total due", "value": "1,250.75"}]}
-    from app.services.extraction import discover
+    from app.services.pdf.extraction import discover
     clean_env.setattr(discover, "_read", form)
     res = run(pipeline.process(pdf, plan=plan.resolve({"strategy": "balanced"}), ocr_reader=reader, form_reader=form))
     page = res["pages"][0]
@@ -884,8 +884,11 @@ def test_workspace_reading_settings_round_trip(client, monkeypatch):
     got = client.get(url, headers=H).json()
     assert got["settings"] == {} and got["plan"]["strategy"] == got["strategy_default"]
     saved = client.put(url, json={"strategy": "economy", "escalate_below": 0.7}, headers=H)
-    assert saved.status_code == 200 and saved.json()["plan"]["strategy"] == "economy" and saved.json()["plan"]["escalate_below"] == 0.7
-    assert client.get(url, headers=H).json()["settings"] == {"strategy": "economy", "escalate_below": 0.7}
+    # a preset always runs as the preset: its own settings are not kept, only Custom has a confidence of its own (see plan.clean and plan.resolve)
+    assert saved.status_code == 200 and saved.json()["plan"]["strategy"] == "economy" and saved.json()["plan"]["escalate_below"] == got["plan"]["escalate_below"]
+    assert client.get(url, headers=H).json()["settings"] == {"strategy": "economy"}
+    custom = client.put(url, json={"strategy": "custom", "escalate_below": 0.7}, headers=H)
+    assert custom.status_code == 200 and custom.json()["plan"]["strategy"] == "custom" and custom.json()["plan"]["escalate_below"] == 0.7
     other = mk(client, "Other")
     assert client.get(f"/api/workspaces/{other}/reading", headers=H).json()["settings"] == {}   # settings belong to one workspace
     bad = client.put(url, json={"strategy": "wild"}, headers=H)
@@ -950,7 +953,7 @@ def test_reread_makes_a_second_extraction_and_leaves_the_first(client, tmp_path,
     assert client.post(f"{base}/{first}/reread", json={"strategy": "wild"}, headers=H).status_code == 422
     assert client.post(f"{base}/{first}/reread", json={"pages": [99]}, headers=H).status_code == 422
     assert client.post(f"{base}/nope/reread", json={}, headers=H).status_code == 404
-    from app.services.reading import ocr as ocr_mod
+    from app.services.pdf.reading import ocr as ocr_mod
     from tests import test_pipeline as tp
     monkeypatch.setattr(ocr_mod, "read_image", tp.fake_ocr)
     monkeypatch.setattr(pipeline.form_extractor, "_read", tp.fake_form)
@@ -1245,13 +1248,13 @@ def test_a_sentence_that_mentions_a_form_is_still_not_its_title():
 
 
 def test_a_fax_stamp_without_spaces_is_still_a_stamp():
-    from app.services.reading import pdf_pages
+    from app.services.pdf.reading import pdf_pages
     content, meta = pdf_pages.strip_fax_stamp(["From Sample HealthAssociates1.201.555.0121 | WedNov1109:21:382026MSTPage4of9", "real line"])
     assert content == ["real line"] and meta["fax_page"] == 4 and meta["fax_pages"] == 9
 
 
 def test_label_value_reading_does_not_carry_the_column_gap_into_values():
-    from app.services.extraction import kv
+    from app.services.pdf.extraction import kv
     pairs = kv.parse_kv(["Patient Name: Morgan Taylor | Date of Initial Examination: 08/12/2026", "Visit No.: 1 | Initial"])
     assert {p["label"]: p["value"] for p in pairs} == {"Patient Name": "Morgan Taylor", "Date of Initial Examination": "08/12/2026", "Visit No.": "1"}
 
@@ -1278,7 +1281,7 @@ def _pt_template():
 
 
 def test_local_reader_fills_template_fields_from_their_printed_labels():
-    from app.services.extraction import local_reader
+    from app.services.pdf.extraction import local_reader
     got = local_reader.read_fields(_PT_TEXT, _pt_template())["fields"]
     assert got["patient.name"] == "Morgan Taylor"
     assert got["exam_date"] == "08/12/2026" and got["patient.dob"] == "01/15/1975" and got["onset_date"] == "03/10/2025"
@@ -1287,21 +1290,21 @@ def test_local_reader_fills_template_fields_from_their_printed_labels():
 
 
 def test_local_reader_values_must_suit_the_field_type_and_blanks_stay_blank():
-    from app.services.extraction import local_reader
+    from app.services.pdf.extraction import local_reader
     got = local_reader.read_fields("Date of Birth: unknown\nPatient Name:", _pt_template())["fields"]
     assert "patient.dob" not in got and "patient.name" not in got
 
 
 def test_local_reader_survives_glued_labels():
-    from app.services.extraction import local_reader
+    from app.services.pdf.extraction import local_reader
     got = local_reader.read_fields("PatientName:Morgan Taylor | DateofBirth:01/15/1975", _pt_template())["fields"]
     assert got["patient.name"] == "Morgan Taylor" and got["patient.dob"] == "01/15/1975"
 
 
 def test_a_template_page_read_locally_gets_its_text_fields_without_a_model():
     import asyncio
-    from app.services.extraction import form_extractor
-    from app.services import pipeline
+    from app.services.pdf.extraction import form_extractor
+    from app.services.pdf import pipeline
     tpl = _pt_template()
     from pathlib import Path
     pdf = Path(__file__).resolve().parent.parent.parent / "sample_data" / "short_p3-5.pdf"
@@ -1314,7 +1317,7 @@ def test_a_template_page_read_locally_gets_its_text_fields_without_a_model():
 def test_local_reader_never_borrows_a_value_from_another_section():
     import json
     from pathlib import Path
-    from app.services.extraction import local_reader
+    from app.services.pdf.extraction import local_reader
     tpl = json.loads((Path(__file__).resolve().parent.parent / "app" / "templates" / "magnacare_prior_auth.json").read_text())
     text = "MEMBER INFORMATION\nLast Name*: Morgan | First Name*: Taylor\nORDERING/SERVICE PROVIDER INFORMATION\nTax ID*: 99-9999999"
     got = local_reader.read_fields(text, tpl)["fields"]
@@ -1333,7 +1336,7 @@ def _template(name):
 
 
 def test_local_reader_reads_a_table_by_its_printed_header():
-    from app.services.extraction import local_reader
+    from app.services.pdf.extraction import local_reader
     text = "CPT/HCPCS\nQTY* | CPT/HCPCS* | Description of Service: | U&C Charge\n12 VISITS | 97110 | THERAPEUTIC EXERCISE | 180.00\n12 VISITS | 97140 | MANUAL THERAPY | 150.00\nUpdate to Current Auth #: | # of Visits: | Requested Extension Date:\nREVIEW TIMELINES"
     rows = local_reader.read_fields(text, _template("magnacare_prior_auth"))["table_rows"]
     assert rows == [{"qty": "12 VISITS", "code": "97110", "description": "THERAPEUTIC EXERCISE", "charge": "180.00"},
@@ -1341,20 +1344,20 @@ def test_local_reader_reads_a_table_by_its_printed_header():
 
 
 def test_local_reader_table_header_words_may_be_shorter_than_the_templates():
-    from app.services.extraction import local_reader
+    from app.services.pdf.extraction import local_reader
     text = "CPT Code | Description | Units\nGP:97110 | Therapeutic exercise | 2\nGP:97140 | Manual therapy | 1\nTotal time: 45 min | Signature: J.K."
     rows = local_reader.read_fields(text, _template("daily_note"))["table_rows"]
     assert [r["code"] for r in rows] == ["GP:97110", "GP:97140"] and rows[0]["description"] == "Therapeutic exercise" and rows[1]["units"] == "1"
 
 
 def test_local_reader_table_without_a_header_is_anchored_on_its_code_pattern_and_stops_when_rows_end():
-    from app.services.extraction import local_reader
+    from app.services.pdf.extraction import local_reader
     rows = local_reader.read_table(["GP:97110 | Therapeutic exercise | 2", "GP:97140 | Manual therapy | 1", "Signature | J.K."], _template("daily_note")["tables"][0])
     assert len(rows) == 2 and rows[1] == {"code": "GP:97140", "description": "Manual therapy", "units": "1"}
 
 
 def test_local_reader_does_not_invent_table_rows_from_other_lines():
-    from app.services.extraction import local_reader
+    from app.services.pdf.extraction import local_reader
     assert local_reader.read_fields("Patient Name: Morgan Taylor\nSome free text here | and here", _template("daily_note"))["table_rows"] == []
 
 

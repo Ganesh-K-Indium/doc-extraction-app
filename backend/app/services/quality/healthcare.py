@@ -8,7 +8,7 @@ import re
 from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.services.extraction import normalize as N
+from app.services.common import normalize as N
 
 _ICD10 = re.compile(r"^[A-TV-Z]\d[0-9A-Z](\.[0-9A-Z]{1,4})?$")
 _CPT = re.compile(r"^(\d{5}|[A-V]\d{4})(-[A-Z0-9]{2})?$")

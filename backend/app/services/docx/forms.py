@@ -20,8 +20,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from app.services.docx import views
 from app.services.docx.outputs import _grid, page_of, table_block
 from app.services.docx.reports import _paragraphs
-from app.services.extraction import discover
-from app.services.extraction import structure
+from app.services.common import boxes, keys as fieldkeys
 
 BLANK = re.compile(r"^[\s_.—–-]*$")
 FILL_LINE = re.compile(r"^\s*[_.—–-]{3,}\s*$")            # "Name: ________": a line left to write on (an empty cell is not one)
@@ -118,7 +117,7 @@ def _cell(value: Any, page: int, label: str, kind: str, section: Optional[str], 
 
 
 def _unique(keys: List[str]) -> List[str]:
-    return discover._unique(keys)
+    return fieldkeys.unique(keys)
 
 
 def extract(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -168,10 +167,10 @@ def extract(result: Dict[str, Any]) -> Dict[str, Any]:
         if p.get("toc") or p["id"] in control_blocks:
             continue
         text = views.text_of(p, views.FINAL)
-        if not structure._GLYPH.search(text):
+        if not boxes.GLYPH.search(text):
             continue
         sid, title = sec_of(p["id"])
-        for it in structure._box_items(text):
+        for it in boxes.box_items(text):
             group = it.get("group")
             cell = _cell(bool(it["checked"]), page_of(sid), it["label"], "checkbox", title, "text-glyph", p["id"])
             items.append({"label": it["label"], "cell": cell, "group": group, "section": sid})
@@ -217,7 +216,7 @@ def extract(result: Dict[str, Any]) -> Dict[str, Any]:
         text = views.text_of(b, views.FINAL).strip()
         if not text:
             continue                                                    # a blank line between two lines of a form does not end the run
-        pair = structure._label_value(text) if "\n" not in text and not b.get("toc") and not b.get("level") and b["id"] not in control_blocks else None
+        pair = boxes.label_value(text) if "\n" not in text and not b.get("toc") and not b.get("level") and b["id"] not in control_blocks else None
         if pair and (len(pair[1]) <= MAX_PAIR_VALUE or BLANK.match(pair[1])) and not re.search(r"[.!?]\s+[A-Z]", pair[1]):
             run.append((b, _clean_label(pair[0]), pair[1].strip()))
         else:
@@ -232,8 +231,8 @@ def extract(result: Dict[str, Any]) -> Dict[str, Any]:
         items = [i for i in items if i.get("control")]
     # keys: made from the label, in the section's group when the form spans several sections
     multi = len({i["section"] for i in items}) > 1
-    keys = _unique([((discover.slug(i["cell"].get("section")) + ".") if multi and i["cell"].get("section") else "")
-                    + (discover.slug((i.get("group") + " " if i.get("group") and i["cell"]["type"] == "checkbox" else "") + i["label"]) or "field") for i in items])
+    keys = _unique([((fieldkeys.slug(i["cell"].get("section")) + ".") if multi and i["cell"].get("section") else "")
+                    + (fieldkeys.slug((i.get("group") + " " if i.get("group") and i["cell"]["type"] == "checkbox" else "") + i["label"]) or "field") for i in items])
     fields = {k: i["cell"] for k, i in zip(keys, items)}
     for c in fields.values():
         c.pop("fill_line", None)

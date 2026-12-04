@@ -17,8 +17,10 @@ import time
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.services.extraction import adjudicate, checkboxes, digital, form_extractor as fx, labels, normalize as N, pointing
-from app.services.reading import locate, ocr, pdf_pages
+from app.services.common import labels, normalize as N
+from app.services.common.keys import canon as _canon, slug, unique as _unique   # noqa: F401  (shared with Word)
+from app.services.pdf.extraction import adjudicate, checkboxes, digital, form_extractor as fx, pointing
+from app.services.pdf.reading import locate, ocr, pdf_pages
 
 logger = logging.getLogger("app.services.discover")
 
@@ -97,14 +99,6 @@ Rules:
 """
 
 
-def slug(s: Optional[str]) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", (s or "").lower()).strip("_")[:48]
-
-
-def _canon(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
-
-
 async def _read(model: str, jpeg: Optional[bytes], prompt: str) -> Dict[str, Any]:
     """One model reads a page. `jpeg` None means a page read from its text (no image tokens)."""
     from app.engines.providers import llm
@@ -146,15 +140,6 @@ def parse(raw: Any) -> Dict[str, Any]:
                "multiple": bool(g.get("multiple")), "required": bool(g.get("required"))}
               for g in (d.get("choice_groups") or []) if isinstance(g, dict) and _s(g.get("label"))]
     return {"title": _s(d.get("title")), "fields": fields, "checkboxes": boxes, "tables": tables, "choice_groups": groups}
-
-
-def _unique(keys: List[str]) -> List[str]:
-    seen: Dict[str, int] = {}
-    out = []
-    for k in keys:
-        seen[k] = seen.get(k, 0) + 1
-        out.append(k if seen[k] == 1 else f"{k}_{seen[k]}")
-    return out
 
 
 def _field_keys(items: List[Dict[str, Any]]) -> List[str]:
@@ -463,7 +448,7 @@ def drop_figure_text(path: str, page_num: int, fields: Dict[str, Dict[str, Any]]
     labels) are not fields or table cells: a reader that pairs a chart's years with its axis ticks makes a table that looks right and
     is not. A table found mostly inside charts is dropped, a cell inside one is blanked, a field inside one is removed. The chart's
     real values come from reading the figure. Returns how many items were removed or blanked."""
-    from app.services.extraction import figures
+    from app.services.pdf.extraction import figures
     try:
         figs = [f["bbox"] for f in figures.find_digital(path, page_num)]
     except Exception:
@@ -723,7 +708,7 @@ def uncaptured(path: str, page_num: int, fields: Dict[str, Dict[str, Any]], tabl
     all_printed = digital._numbers(tokens)
     printed = type(all_printed)({k: v for k, v in all_printed.items() if len(k) >= 3 or "." in k})          # not footnote marks and small counters
     try:                                  # a chart's axis ticks and years are printed on the page but are not amounts a table lost
-        from app.services.extraction import figures
+        from app.services.pdf.extraction import figures
         printed = printed - digital._numbers([x for f in figures.find_digital(path, page_num) for x in f.get("labels") or []])
     except Exception:
         pass

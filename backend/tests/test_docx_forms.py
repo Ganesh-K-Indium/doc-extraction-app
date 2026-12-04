@@ -134,9 +134,9 @@ TEMPLATE = {"template_id": "T-App", "doc_type": "member_app", "title": "Member a
 
 @pytest.fixture()
 def with_template(monkeypatch):
-    from app.services import pipeline
-    monkeypatch.setattr(pipeline, "type_templates", lambda: {"member_app": "member_app"})
-    monkeypatch.setattr(pipeline, "load_template", lambda name: TEMPLATE)
+    from app.services.documents import registry
+    monkeypatch.setattr(registry, "type_templates", lambda: {"member_app": "member_app"})
+    monkeypatch.setattr(registry, "load_template", lambda name: TEMPLATE)
 
 
 def test_fields_are_matched_to_a_template_by_label_and_checked_against_its_rules(tmp_path, with_template):
@@ -155,7 +155,6 @@ def test_fields_are_matched_to_a_template_by_label_and_checked_against_its_rules
 
 
 def test_the_template_is_found_automatically_from_the_title(tmp_path, with_template, monkeypatch):
-    from app.services import pipeline
     from app.services.documents import classify
     monkeypatch.setattr(classify, "classify_text", lambda text: {"type": "member_app"} if "Member application" in text else {"type": "unknown"})
     body = para(run("Member application"), style="Heading1") + para(run("Name: "), sdt("text", "Ada", alias="Name")) + para(run("Plan: "), sdt("text", "Gold", alias="Plan"))

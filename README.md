@@ -156,10 +156,10 @@ Everything lives inside a workspace: its documents, results, answer keys and **i
 
 ## How a file is processed
 
-1. **Work PDF.** Scanned pages get a Tesseract text layer (`reading/tess.py`), laid over the original so page size and coordinates are unchanged. A page that comes back nearly empty although it has ink on it (a photo with uneven light, a shadow) is read again on a lighting-corrected copy and the better reading is kept; the same correction is applied to the image any vision model sees, but only when the paper is clearly darker on one side, so a clean scan is never altered. A tilted scan is straightened first (the tilt is measured from its text lines, up to 3 degrees; a level page is never touched), and the same tilt is taken out of every later picture of that page, so words and pictures stay aligned. Every geometric step (highlighting, label search, checkbox pixels, table rebuild) runs on it; the viewer shows the original, so on a skewed scan a highlight can sit a few points off.
-2. **Read.** `reading/router.py` profiles each page and picks a reader, stored with its reasons (`route` in pages.json): embedded text, two vision models compared (`ocr_dual`), or Tesseract alone (`ocr_local`, nothing leaves the machine). Lines are compared by content, not line breaks, so layout differences are not disagreements but a different digit is.
+1. **Work PDF.** Scanned pages get a Tesseract text layer (`pdf/reading/tess.py`), laid over the original so page size and coordinates are unchanged. A page that comes back nearly empty although it has ink on it (a photo with uneven light, a shadow) is read again on a lighting-corrected copy and the better reading is kept; the same correction is applied to the image any vision model sees, but only when the paper is clearly darker on one side, so a clean scan is never altered. A tilted scan is straightened first (the tilt is measured from its text lines, up to 3 degrees; a level page is never touched), and the same tilt is taken out of every later picture of that page, so words and pictures stay aligned. Every geometric step (highlighting, label search, checkbox pixels, table rebuild) runs on it; the viewer shows the original, so on a skewed scan a highlight can sit a few points off.
+2. **Read.** `pdf/reading/router.py` profiles each page and picks a reader, stored with its reasons (`route` in pages.json): embedded text, two vision models compared (`ocr_dual`), or Tesseract alone (`ocr_local`, nothing leaves the machine). Lines are compared by content, not line breaks, so layout differences are not disagreements but a different digit is.
 3. **Sort.** Fax stamps are split off as metadata; pages are classified (keyword rules first, a small model only for unknown pages and only among registered types) and grouped into documents.
-4. **Extract.** Each document with a template is read page by page by two models against the template's fields, and the best-supported reading per field wins. Checkboxes are read from the pixels (a hollow square beside the label, then the ink inside it), never from a model unless the box can't be located. Tables use the layout extractor ported from the SEC pipeline (`reading/table_extractor.py`), with PyMuPDF's grid finder as fallback.
+4. **Extract.** Each document with a template is read page by page by two models against the template's fields, and the best-supported reading per field wins. Checkboxes are read from the pixels (a hollow square beside the label, then the ink inside it), never from a model unless the box can't be located. Tables use the layout extractor ported from the SEC pipeline (`pdf/reading/table_extractor.py`), with PyMuPDF's grid finder as fallback.
 5. **Ground and cross-check.** Each value is located on the page. Tesseract is an independent third reader: if both models agree but Tesseract reads something similar and different at that spot, the field goes to review. When the models disagree, the reading that also appears in the page's own text is shown first.
 6. **Validate.** Per-document rules from the template (required fields, formats, date order), then cross-document consistency from each template's `canonical` section.
 
@@ -229,25 +229,32 @@ Scanned pages and handwriting can be read three ways, and each workspace chooses
 ```
 backend/app
   main.py, config.py, db.py          app wiring, settings from the environment, tables
-  api/                               HTTP: workspaces, extractions, templates, registry, engines (strategies, tests), settings (provider keys)
-  engines/                           how pages get read, and by whom
+  api/                               HTTP. extractions.py is what is the same for every file (upload, list, get, delete, corrections, promote, the three JSON files);
+                                     extractions_pdf.py and extractions_docx.py hold the routes only that kind has; extraction_common.py the helpers they share.
+                                     Also workspaces, templates, registry, engines (strategies, tests), settings (provider keys)
+  engines/                           how pages get read, and by whom (scans and the model providers: the PDF side, plus llm for any picture)
     providers/                       llm (one call to any model provider), credentials (keys saved in the app, encrypted)
     ocr/                             local (Tesseract, RapidOCR, PaddleOCR, docTR; is a reading good enough), isolated (neural engines
                                      in their own process), prepare (model downloads), sample (the built-in test page)
     strategy/                        plan (Economy / Balanced / Accuracy / Custom per workspace), ladder (one page: local first,
                                      models only if doubtful, region re-reads, token cap)
     warmup.py, worker.py             command-line entry points, kept here so the commands stay stable
-  services/
-    pipeline.py                      orchestrates one upload end to end;  export.py, usage_tracker.py
-    reading/                         PDF to page text: pdf_pages, tess (text layer for scans), ocr (two-reader transcription),
+  services/                          three areas, and a rule: pdf/ and docx/ never import each other (tests/test_boundaries.py)
+    pdf/                             everything only a PDF needs
+      pipeline.py                    orchestrates one upload end to end
+      reading/                       PDF to page text: pdf_pages, tess (text layer for scans), ocr (two-reader transcription),
                                      router (which reader), locate (find a value on the page), table_extractor
-    extraction/                      page text to values: form_extractor (templates), discover (no template), digital (code reads
-                                     digital pages), kv, remainder, checkboxes, adjudicate (third look), normalize, labels
-    documents/                       what a document is: classify, template_draft, suggest (recurring layouts), workspace_types
-    docx/                            Word files: ooxml (the package, safely), body (paragraphs, tables, every tracked change, form controls), numbering,
-                                     comments, views (final / original), forms (fields, templates), images (pictures, model reading), outputs
-                                     (pages / structure / fields .json), extract (one file -> result + audit), compare, reports
-    quality/                         validation (per-document rules), cross (consistency across documents)
+      extraction/                    page text to values: form_extractor (templates), discover (no template), digital (code reads
+                                     digital pages), figures (finding them), structure, kv, remainder, checkboxes, adjudicate (third look)
+      blank_form.py                  a template drafted from a blank PDF form
+    docx/                            everything only a Word file needs: ooxml (the package, safely), body (paragraphs, tables, every tracked change,
+                                     form controls), numbering, comments, views (final / original), forms (fields, templates), images (pictures),
+                                     outputs (pages / structure / fields .json), extract (one file -> result + audit), compare, reports
+    common/                          what both use, with no knowledge of either: normalize, labels, keys (field names), entities (dates, amounts...),
+                                     boxes (check-box glyphs, "Label: value"), vision (a picture read by a model, and corrected by hand)
+    documents/                       what a document is, for both: classify, registry (the document types), template_draft, suggest, workspace_types
+    quality/                         validation (per-document rules), cross (consistency across documents), healthcare
+    export.py, usage_tracker.py      the downloadable JSON for either kind, and token use
   templates/                         built-in document templates
 start.sh                           check, install and start the backend and the web app with reload (see Install and run)
 docker-compose.yml, Dockerfile, .env.example   run everything with Docker Compose (see above); frontend/nginx.conf.template
@@ -271,13 +278,13 @@ A file that matches no template is still extracted, and the cost depends on what
 
 | Page | Read by | Model use |
 |---|---|---|
-| Digital (real text layer): statements, filings, reports | **Code** (`extraction/digital.py`, `structure.py`): table cells and labelled values copied exactly from the PDF; column names built from where the header words sit (a heading over two columns names both); cover-page facts with no colon (a value over its caption, "Commission File Number 001-37845"); ticked and empty boxes read from their glyphs | none, except a few lines to name a column header that spans rows (once per distinct header) |
+| Digital (real text layer): statements, filings, reports | **Code** (`pdf/extraction/digital.py`, `structure.py`): table cells and labelled values copied exactly from the PDF; column names built from where the header words sit (a heading over two columns names both); cover-page facts with no colon (a value over its caption, "Commission File Number 001-37845"); ticked and empty boxes read from their glyphs | none, except a few lines to name a column header that spans rows (once per distinct header) |
 | Digital but **unproven** or form-like with nothing code could read | Two models on the page *text* (no image), second reader reads against the first's labels | text only, only for those pages |
 | Scan read by a local OCR engine, **no model** | **Code** on the OCR layout (same reader as digital): tables, labelled values and boxes, every value marked *single* (or *review* when the engine was unsure of the page) | none |
 | Scan or handwriting | Two vision models, first proposes the fields, second reads against its labels; one focused third look for disputed values | image tokens |
 
 **What code reads from a digital page, beyond the text.**
-- **Tables drawn with borders** are read from their ruling lines (`reading/pdf_pages.py`): merged cells (a parameter name over several test conditions, a unit over a group of rows) are filled down, a header cell that holds several labels set apart (`MIN  TYP  MAX`) becomes a column each, and a two-level header (`PIN` over `NAME` and `NO.`) is joined into column names. A table with no vertical rules (a statement) is left to the word-position extractor.
+- **Tables drawn with borders** are read from their ruling lines (`pdf/reading/pdf_pages.py`): merged cells (a parameter name over several test conditions, a unit over a group of rows) are filled down, a header cell that holds several labels set apart (`MIN  TYP  MAX`) becomes a column each, and a two-level header (`PIN` over `NAME` and `NO.`) is joined into column names. A table with no vertical rules (a statement) is left to the word-position extractor.
 - **Two-column pages** are read down the left column, then the right, and a wrapped bullet stays one item (`structure.py`).
 - **Fillable forms** give every field, blank or filled, named by the printed text beside or above it, and their check boxes with their state (`digital.fields_from_widgets`).
 - **Page furniture** is separated from content: a banner or footer repeated on most pages is kept once per page under `running` (not in the blocks, so it cannot become a page's title), and a long stamp set up the margin (an arXiv watermark) is dropped. Long tables show their first rows in the Pages tab with a toggle for the rest.
@@ -291,7 +298,7 @@ A file that matches no template is still extracted, and the cost depends on what
 
 Measured on two figures: a bar chart with known values came back within 2 of 100 on the one estimate that was off, and the paper's architecture diagram gave 9 components and 19 connections, for 3,362 tokens in all.
 
-**Stable output.** Field keys are canonical (`extraction/labels.py`: "Invoice No." / "Inv #" / "Invoice Number" all become `invoice_number`; the section only joins a key when the same label occurs twice). A label with a different value on another page becomes `label_p<page>` instead of overwriting; rows of two readers' tables are paired by row label, not position.
+**Stable output.** Field keys are canonical (`common/labels.py`: "Invoice No." / "Inv #" / "Invoice Number" all become `invoice_number`; the section only joins a key when the same label occurs twice). A label with a different value on another page becomes `label_p<page>` instead of overwriting; rows of two readers' tables are paired by row label, not position.
 
 **Recurring shapes.** `GET /api/workspaces/{id}/templates/suggestions` lists document shapes that keep recurring among untemplated files (same canonical keys, at least twice); promote one example to save it as a template.
 
@@ -303,7 +310,7 @@ Handwriting goes through the same two-reader path as any scan; these rules exist
 
 - **The readers report handwriting** (in the same reply, no extra call). On such a page Tesseract is not used as a tie-break or "second opinion": it cannot read handwriting and would outvote the models with a wrong reading.
 - **Numbers are compared strictly.** A leading decimal point (`.2%` vs `2%`), a range (`7-20` vs `720`), `%` and `$` are differences, not noise.
-- **One focused third look per page, only when something is disputed** (`extraction/adjudicate.py`). The page is shown once with just the disputed values and their candidate readings. A third reading that matches a candidate settles it (two of three); a new reading stays in review; an unsure reading changes nothing. Pages where the readers agree on everything never pay for it.
+- **One focused third look per page, only when something is disputed** (`pdf/extraction/adjudicate.py`). The page is shown once with just the disputed values and their candidate readings. A third reading that matches a candidate settles it (two of three); a new reading stays in review; an unsure reading changes nothing. Pages where the readers agree on everything never pay for it.
 - **Fields are paired by value as well as label**, since handwriting has no fixed labels; repeats of one value (same place, or one label inside the other) and empty "fields" that are really the page title or a sentence are dropped.
 
 Cost: vision calls dominate (roughly 3 to 4k tokens per page image per call). A scanned page costs two reads for the transcript, two for the fields, and one more only if a value is disputed (about 10% extra on the samples tried). Knobs: `ADJUDICATE=0` turns the third look off; `ADJUDICATION_MODEL` picks its model (default: the first of `EXTRACTION_MODELS`); `HANDWRITING_OCR_MODELS` set to one model halves the transcript cost at the price of an unverified transcript. Pages with a real text layer cost nothing, and an identical file is never read twice.
@@ -312,8 +319,8 @@ Cost: vision calls dominate (roughly 3 to 4k tokens per page image per call). A 
 
 Scans used to lose their tables: the table finders read printed rules and word positions, and a scan has pixels only. What changed, all measured with `eval/scan_eval.py` (below):
 
-- **Straightening.** The tilt of a scan is measured and taken out before OCR (`reading/tess.py`). On a noisy copy of the lab report this alone took the fields found from 7 to 10 of 14, because rows stop sloping across the page.
-- **Printed rules, from the picture.** Long thin dark shapes are found with OpenCV (`reading/image_rules.py`, part of the backend requirements; without it scans simply have no rules) and handed to the same grid reader that reads drawn lines on digital pages (`reading/drawn_grids.py`): lines that touch form a grid, a line crossed by fewer than two others is a letter stroke or a chart bar and is dropped, cells with no line between them are one cell, a shaded band of labels is dealt out to the columns beneath it, and a frame holding a specimen box over a results table is cut where its columns change. Tables read this way are measured, not guessed from word positions.
+- **Straightening.** The tilt of a scan is measured and taken out before OCR (`pdf/reading/tess.py`). On a noisy copy of the lab report this alone took the fields found from 7 to 10 of 14, because rows stop sloping across the page.
+- **Printed rules, from the picture.** Long thin dark shapes are found with OpenCV (`pdf/reading/image_rules.py`, part of the backend requirements; without it scans simply have no rules) and handed to the same grid reader that reads drawn lines on digital pages (`pdf/reading/drawn_grids.py`): lines that touch form a grid, a line crossed by fewer than two others is a letter stroke or a chart bar and is dropped, cells with no line between them are one cell, a shaded band of labels is dealt out to the columns beneath it, and a frame holding a specimen box over a results table is cut where its columns change. Tables read this way are measured, not guessed from word positions.
 - **Boxes of "LABEL: value" cells are fields**, on scans and digital pages alike.
 - **The models and the rules check each other.** When a ruled table has clearly more rows than the table the models returned (a model gives up after a few rows of a long table), the table read from the rules fills it in, every cell marked for review. Disputes between the two readers about an NPI, an ICD-10 code, a CPT code or a date of birth are settled without a model call when only one reading fits: a ten-digit NPI whose check digit works settles it; a code format only puts the fitting reading first and says so. The prompt now tells the models to give every table row one cell per column, `""` for an empty cell, and to treat a multi-line header as one name.
 - **Highlights for values the page text does not contain** (handwriting, marks) point at the strip beside the printed label instead of nothing. A table's cells are located in reading order, so the fifth "0.00" is the fifth one on the page.
@@ -346,7 +353,7 @@ At upload the user picks how the file is read:
 | **A template** (built-in, drafted, or saved from an earlier extraction) | Every page is read with that template. Use it for a single form; for a packet of several documents use automatic detection. |
 | **Read without a template** | The whole file is read as one document by discovery. |
 
-**Discovery** (`extraction/discover.py`) needs no setup. Two vision models each list every labelled field, checkbox and table on a page; the lists are matched by label (tolerant of different section headings) and merged with the same trust model as templates. A grid that one reader returns as a table and the other as flat fields (`Flexion Right: 170°`) is reconciled, not flagged. Checkboxes are judged from pixels; every value is located on the page and checked against Tesseract. The output has the same shape as a templated extraction, so review, corrections and export are identical. Without a template there are no required fields or formats to enforce, so the findings are only the places the readers were unsure.
+**Discovery** (`pdf/extraction/discover.py`) needs no setup. Two vision models each list every labelled field, checkbox and table on a page; the lists are matched by label (tolerant of different section headings) and merged with the same trust model as templates. A grid that one reader returns as a table and the other as flat fields (`Flexion Right: 170°`) is reconciled, not flagged. Checkboxes are judged from pixels; every value is located on the page and checked against Tesseract. The output has the same shape as a templated extraction, so review, corrections and export are identical. Without a template there are no required fields or formats to enforce, so the findings are only the places the readers were unsure.
 
 Three ways to get a type, none of which involves writing JSON:
 

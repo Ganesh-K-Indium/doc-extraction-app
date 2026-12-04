@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pymupdf as fitz
 
-from app.services.reading import ocr
+from app.services.pdf.reading import ocr
 
 FITZ_LOCK = threading.RLock()
 
@@ -509,7 +509,7 @@ def _blank_grid(g, words: "List[Word]") -> "List[Dict[str, Any]]":
 def _scan_rules(page) -> "Optional[Tuple[List[List[float]], List[List[float]]]]":
     """The ruling lines of a scanned page, found in its picture; None for a page that is not a scan or has none."""
     try:
-        from app.services.reading import image_rules
+        from app.services.pdf.reading import image_rules
         if not image_rules.available() or not ocr._is_scanned_page(page):
             return None
         png = page.get_pixmap(dpi=150).tobytes("png")
@@ -584,7 +584,7 @@ def _tables(page, page_num: int, noise=lambda w: False, shown=lambda w: w[4], re
     out: List[Dict[str, Any]] = []
     lwords = [(w[0], w[1], w[2], w[3], shown(w)) for w in page.get_text("words") if w[4].strip() and not noise(w)]
     try:
-        from app.services.reading.table_extractor import extract_page_tables_with_bbox
+        from app.services.pdf.reading.table_extractor import extract_page_tables_with_bbox
         for t, bb in extract_page_tables_with_bbox(page, page_num):
             out.append(_attach_header(_rebuild_by_header(_trim_trailing({"bbox": round_rect(bb), "headers": t["headers"], "rows": t["rows"], "method": "layout"}, lwords), lwords), lwords))
     except Exception:
@@ -599,7 +599,7 @@ def _tables(page, page_num: int, noise=lambda w: False, shown=lambda w: w[4], re
             if made:
                 out = [t for t in out if _overlap(t["bbox"], round_rect(g.bbox)) < 0.5]       # the ruled grid replaces what the extractor made of the same area
                 out += made
-        from app.services.reading import drawn_grids
+        from app.services.pdf.reading import drawn_grids
         rules = _scan_rules(page)                               # a scan's printed rules, found in its picture
         grids = drawn_grids.find_grids(page, words, rules)      # cells drawn as separate strokes, which the library does not see as a table
         if rules:
@@ -825,7 +825,7 @@ def build_work_pdf(src: str, dst: str, scanned: "set[int]", tsv_out: "Optional[d
     """Copy `src` to `dst`, replacing each page in `scanned` with a Tesseract-searchable version.
     Returns {page: 'ok' | error text} for the scanned pages; a failed page is copied through untouched.
     `tsv_out`, when given, receives each scanned page's Tesseract word table, so the page need not be OCR'd twice."""
-    from app.services.reading import tess
+    from app.services.pdf.reading import tess
     status: "dict[int, str]" = {}
     with FITZ_LOCK, open_pdf(src) as pdf, fitz.open() as out:
         for n in range(1, pdf.page_count + 1):
@@ -848,7 +848,7 @@ def build_work_pdf(src: str, dst: str, scanned: "set[int]", tsv_out: "Optional[d
 def render_jpeg(path: str, page_num: int) -> bytes:
     with FITZ_LOCK, open_pdf(path) as pdf:
         png = pdf[page_num - 1].get_pixmap(dpi=ocr.RENDER_DPI).tobytes("png")
-    from app.services.reading import tess
+    from app.services.pdf.reading import tess
     known = tess.ANGLES.get((os.path.abspath(path), page_num))          # the tilt taken out of this page's OCR copy: take out the same
     png = tess.evened(png)                                              # light first: the white corners a turned page gets would fool the estimate of uneven light
     return ocr.normalize_image(tess.rotated(png, known) if known is not None else tess.straightened(png)[0])

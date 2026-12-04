@@ -16,9 +16,10 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.services.extraction import adjudicate, checkboxes, normalize as N
-from app.services.extraction import local_reader
-from app.services.reading import locate, ocr, pdf_pages
+from app.services.common import normalize as N
+from app.services.pdf.extraction import adjudicate, checkboxes
+from app.services.pdf.extraction import local_reader
+from app.services.pdf.reading import locate, ocr, pdf_pages
 
 logger = logging.getLogger("app.services.form_extractor")
 

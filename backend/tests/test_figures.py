@@ -6,9 +6,10 @@ import json
 import pymupdf as fitz
 import pytest
 
-from app.services import pipeline
-from app.services.extraction import figures, structure
-from app.services.reading import pdf_pages
+from app.services.pdf import pipeline
+from app.services.pdf.extraction import figures, structure
+from app.services.common import vision
+from app.services.pdf.reading import pdf_pages
 from tests.test_api import H, client, mk, up, wait  # noqa: F401  (client is a fixture)
 
 
@@ -197,9 +198,9 @@ def test_the_same_figure_is_never_read_twice(tmp_path):
 
 
 def test_a_reply_that_is_not_json_or_has_odd_shapes_does_not_break_reading():
-    got = figures._clean("this is not json")
+    got = vision._clean("this is not json")
     assert got["kind"] == "other" and got["chart"] is None and got["text"] == []
-    got = figures._clean({"kind": "spaceship", "chart": {"series": [{"points": [{"x": 1, "y": 2}, "junk"]}]}, "components": ["junk", {"name": "A"}]})
+    got = vision._clean({"kind": "spaceship", "chart": {"series": [{"points": [{"x": 1, "y": 2}, "junk"]}]}, "components": ["junk", {"name": "A"}]})
     assert got["kind"] == "other" and got["chart"]["series"][0]["points"][0]["y"] == "2" and got["components"] == [{"name": "A", "role": None}]
 
 
@@ -219,7 +220,7 @@ def _enable(monkeypatch, reply, calls):
         calls.append(stage)
         return json.dumps(reply)
     monkeypatch.setattr(llm, "complete", complete)
-    figures._CACHE.clear()
+    vision._CACHE.clear()
 
 
 def test_figures_are_found_at_upload_and_read_only_when_asked(client, tmp_path, monkeypatch):
@@ -430,7 +431,7 @@ def _chart_picture_table_page(pg):
     return [chart, picture]
 
 
-need_tess = pytest.mark.skipif(not __import__("app.services.reading.tess", fromlist=["x"]).available(), reason="Tesseract is not installed")
+need_tess = pytest.mark.skipif(not __import__("app.services.pdf.reading.tess", fromlist=["x"]).available(), reason="Tesseract is not installed")
 
 
 @need_tess

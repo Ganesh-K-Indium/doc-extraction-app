@@ -74,7 +74,7 @@ def jpeg(data: bytes, max_side: int) -> bytes:
 async def read(pkg_path: str, records: List[Dict[str, Any]], model: str, force: bool = False, ask=None, concurrency: int = 2) -> Dict[str, Any]:
     """Read each distinct picture of `records` once (placements of the same picture share the reading) and write the reading into every record that uses it.
     Returns {"read": n, "failed": n, "readings": {sha: reading}}."""
-    from app.services.extraction import figures
+    from app.services.common import vision
     todo: Dict[str, List[Dict[str, Any]]] = {}
     for r in records:
         if r["readable"] and (force or not r.get("reading")):
@@ -89,8 +89,8 @@ async def read(pkg_path: str, records: List[Dict[str, Any]], model: str, force: 
         async with sem:
             try:
                 data = await asyncio.to_thread(pkg.read, group[0]["part"])
-                shown = await asyncio.to_thread(jpeg, data, figures.MAX_SIDE)
-                readings[sha] = await figures.read_image(shown, [], model, ask, force)
+                shown = await asyncio.to_thread(jpeg, data, vision.MAX_SIDE)
+                readings[sha] = await vision.read_image(shown, [], model, ask, force)
             except Exception:
                 failed += 1
 

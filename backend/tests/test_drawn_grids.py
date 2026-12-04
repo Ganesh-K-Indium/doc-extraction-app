@@ -4,7 +4,7 @@ import os
 import pymupdf
 import pytest
 
-from app.services.reading import drawn_grids, pdf_pages
+from app.services.pdf.reading import drawn_grids, pdf_pages
 
 CARD = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "sample_data", "healthcare", "forms", "immunization_card_washington.pdf"))
 

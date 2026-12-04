@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from app.services.extraction import digital, structure as st
-from app.services.reading import pdf_pages
+from app.services.pdf.extraction import digital, structure as st
+from app.services.pdf.reading import pdf_pages
 
 MSFT = Path(__file__).resolve().parent.parent.parent / "sample_data" / "MSFT_10-Q_short_p1-5.pdf"
 needs_sample = pytest.mark.skipif(not MSFT.exists(), reason="sample 10-Q not present")
@@ -115,7 +115,7 @@ def test_read_page_adds_the_facts_and_check_boxes_the_layout_found_and_keeps_no_
 
 @needs_sample
 def test_the_10q_comes_out_with_named_columns_cover_facts_and_ticked_boxes():
-    from app.services import pipeline
+    from app.services.pdf import pipeline
     r = asyncio.run(pipeline.process(str(MSFT)))
     f = r["forms"][0]
     assert f["table_columns"]["income_statements"][1:3] == ["Three Months Ended March 31, 2026", "Three Months Ended March 31, 2025"]

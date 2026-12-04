@@ -2,12 +2,13 @@ import asyncio
 
 import pytest
 
-from app.services.extraction import checkboxes, discover, form_extractor, kv, normalize as N
+from app.services.common import normalize as N
+from app.services.pdf.extraction import checkboxes, discover, form_extractor, kv
 from app.services.documents import classify, template_draft
 from app.services.quality import cross, validation
-from app.services.reading import locate, ocr, pdf_pages, router
-from app.services import pipeline
-from app.services.reading.tess import available as tess_available
+from app.services.pdf.reading import locate, ocr, pdf_pages, router
+from app.services.pdf import blank_form, pipeline
+from app.services.pdf.reading.tess import available as tess_available
 from tests.make_packet import build
 
 
@@ -232,7 +233,7 @@ def _scan_pdf(path):
 
 @pytest.mark.skipif(not tess_available(), reason="Tesseract not installed")
 def test_tesseract_layer_makes_scans_highlightable(tmp_path):
-    from app.services.reading import locate
+    from app.services.pdf.reading import locate
     src, work = str(tmp_path / "scan.pdf"), str(tmp_path / "scan.work.pdf")
     _scan_pdf(src)
     assert pdf_pages.analyze_page(src, 1)["words"] == []              # a picture: nothing to highlight
@@ -454,7 +455,7 @@ def _disc_cell(label, value, page=1, bbox=None, status="agreed"):
 
 
 def test_rest_subtracts_what_the_template_already_covers():
-    from app.services.extraction import remainder
+    from app.services.pdf.extraction import remainder
     tpl = pipeline.load_template("magnacare_prior_auth")
     form = {"doc_index": 0, "pages": [1], "tables": {"cpt": [{"code": {"value": "97110", "page": 1, "bbox": [50, 400, 90, 410]}}]},
             "fields": {"member.member_id": {"value": "9000001234", "page": 1, "bbox": [300, 100, 380, 112]},
@@ -586,7 +587,7 @@ def test_drafted_fields_are_located_on_the_blank_form(tmp_path):
         {"label": "First Name", "section": "PROVIDER INFORMATION", "type": "text"},
         {"label": "Fax Number", "section": "PROVIDER INFORMATION", "type": "text"},
         {"label": "Something absent", "section": "PROVIDER INFORMATION", "type": "text"}], [], [], True)
-    template_draft.locate_fields(pdf, tpl)
+    blank_form.locate_fields(pdf, tpl)
     fields = {f["key"]: f for s in tpl["sections"] for f in s["fields"]}
     member, provider = fields["member_information.first_name"], fields["provider_information.first_name"]
     assert member["page"] == 1 and member["bbox"][1] < 100 < provider["bbox"][1]          # same label, each in its own block

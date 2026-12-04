@@ -21,7 +21,7 @@ kind is a registry entry (classify.DOC_TYPES) plus, for a fixed form, a template
 from typing import Any, Dict, List
 
 from app.services.documents import classify
-from app.services.reading import ocr
+from app.services.pdf.reading import ocr
 
 
 

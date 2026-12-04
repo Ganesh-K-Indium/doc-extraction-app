@@ -3,8 +3,8 @@ import os
 
 import pytest
 
-from app.services.extraction import digital
-from app.services.reading import locate, pdf_pages
+from app.services.pdf.extraction import digital
+from app.services.pdf.reading import locate, pdf_pages
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..", "sample_data", "healthcare")
 

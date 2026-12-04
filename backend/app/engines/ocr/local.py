@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from app import config
-from app.services.reading import ocr, tess
+from app.services.pdf.reading import ocr, tess
 
 logger = logging.getLogger("app.engines.ocr.local")
 

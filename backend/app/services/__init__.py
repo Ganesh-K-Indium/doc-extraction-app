@@ -1,12 +1,14 @@
 """
-Document processing, in the order a file meets it.
+Document processing. Three areas, and one rule: pdf/ and docx/ never import each other, and neither knows how the other works.
 
-    pipeline.py     orchestrates one upload end to end (also export.py for the downloadable JSON, usage_tracker.py for token use)
-    reading/        PDF to page text: pdf_pages, tess (text layer for scans), ocr (two-reader transcription), router, locate, table_extractor
-    extraction/     page text to values: form_extractor (templates), discover (no template), digital (code reads digital pages),
-                    kv, remainder, checkboxes, adjudicate, normalize, labels
-    documents/      what a document is: classify, template_draft, suggest, workspace_types
-    quality/        validation (per-document rules), cross (consistency across documents)
+    pdf/        everything only a PDF needs: pipeline (one upload end to end), reading/ (PDF to page text: pdf_pages, tess, ocr, router, locate,
+                table_extractor), extraction/ (page text to values: form_extractor, discover, digital, figures, structure, kv, remainder, checkboxes,
+                adjudicate), blank_form (a template drafted from a blank form)
+    docx/       everything only a Word file needs: ooxml, body, numbering, comments, views, forms, images, outputs, extract, compare, reports
+    common/     what both use, with no knowledge of either: normalize, labels, keys, entities, boxes, vision (a picture read by a model)
+    documents/  what a document is, for both: classify, registry (the document types), template_draft, suggest, workspace_types
+    quality/    validation (per-document rules), cross (consistency across documents), healthcare
+    export.py, usage_tracker.py   the downloadable JSON for either kind, and token use
 
-How scanned pages are read, and by which engine or model, lives in app/engines.
+How scanned pages are read, and by which engine or model, lives in app/engines. tests/test_boundaries.py keeps this map true.
 """

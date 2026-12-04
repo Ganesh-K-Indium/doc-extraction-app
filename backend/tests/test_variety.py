@@ -5,10 +5,10 @@ import io
 import pymupdf as fitz
 import pytest
 
-from app.services import pipeline
+from app.services.pdf import pipeline
 from app.services.documents import classify
-from app.services.extraction import digital, structure
-from app.services.reading import pdf_pages, tess
+from app.services.pdf.extraction import digital, structure
+from app.services.pdf.reading import pdf_pages, tess
 
 
 # ---- page names -------------------------------------------------------------------------------------------------
@@ -310,7 +310,7 @@ def _text_layer_pdf(path, lines):
 
 
 def test_a_vision_table_that_dropped_a_row_is_flagged(tmp_path):
-    from app.services.extraction import discover
+    from app.services.pdf.extraction import discover
     p = str(tmp_path / "t.pdf")
     _text_layer_pdf(p, ["Revenue 70,066 61,858", "Cost of revenue 21,000 19,500", "Gross margin 49,066 42,358", "Operating income 31,100 27,000"])
     cell = lambda v: {"value": v}                                               # noqa: E731
@@ -323,14 +323,14 @@ def test_a_vision_table_that_dropped_a_row_is_flagged(tmp_path):
 
 
 def test_a_page_with_few_figures_is_not_judged(tmp_path):
-    from app.services.extraction import discover
+    from app.services.pdf.extraction import discover
     p = str(tmp_path / "f.pdf")
     _text_layer_pdf(p, ["Invoice 2026 total 120.50", "Thank you for your business"])
     assert discover.uncaptured(p, 1, {}, {}) is None
 
 
 def test_no_model_scan_goes_to_the_layout_reader_not_plain_label_lines():
-    from app.services.reading import router
+    from app.services.pdf.reading import router
     assert router.decide_extractor("unknown", llm_available=False, all_digital=False, laid_out=True)["extractor"] == "discover"
     assert router.decide_extractor("unknown", llm_available=False, all_digital=False)["extractor"] == "kv"
 
@@ -347,7 +347,7 @@ def test_a_page_read_from_ocr_layout_is_marked_unverified():
 
 def test_a_dense_page_is_matched_to_positions_in_reasonable_time():
     import time
-    from app.services.extraction import align
+    from app.services.pdf.extraction import align
     ref, vis = [], []
     for i in range(450):
         y = 0.02 + i * 0.002
@@ -389,7 +389,7 @@ def test_a_scanned_table_with_no_model_gives_extracted_values(tmp_path):
 
 
 def test_digits_inside_part_numbers_are_not_amounts_a_table_lost(tmp_path):
-    from app.services.extraction import discover
+    from app.services.pdf.extraction import discover
     p = str(tmp_path / "parts.pdf")
     _text_layer_pdf(p, ["LM158, LM258, LM358, LM158A, LM258A, LM358A", "Supply voltage LM2904 3 36", "Operating temperature 125 85"])
     assert discover.uncaptured(p, 1, {}, {}) is None
@@ -402,7 +402,7 @@ def test_a_logo_word_does_not_title_the_page_when_a_real_heading_is_there():
 
 
 def test_a_poor_text_layer_does_not_second_guess_good_readers(tmp_path):
-    from app.services.extraction import discover
+    from app.services.pdf.extraction import discover
     p = str(tmp_path / "garbled.pdf")
     _text_layer_pdf(p, ["Revenue 7O,O66 6l,858", "Cost of revenue 2l,000 l9,5OO", "Gross margin 49,O66 42,358", "Operating income 3l,l00 27,OOO", "Net income 676 688"])
     cell = lambda v: {"value": v}                                               # noqa: E731
@@ -412,6 +412,6 @@ def test_a_poor_text_layer_does_not_second_guess_good_readers(tmp_path):
 
 
 def test_vulgar_fraction_compares_equal_to_spelled_out():
-    from app.services.extraction import normalize as N
+    from app.services.common import normalize as N
     assert N.normalize("1½ min.", "text") == N.normalize("1 1/2 min.", "text")
     assert N.normalize("1½ min.", "text") != N.normalize("1 min.", "text")

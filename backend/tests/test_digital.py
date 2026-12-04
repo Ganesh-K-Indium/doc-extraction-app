@@ -7,9 +7,9 @@ from pathlib import Path
 import pymupdf as fitz
 import pytest
 
-from app.services.extraction import digital
-from app.services.reading import ocr, pdf_pages, router
-from app.services import pipeline
+from app.services.pdf.extraction import digital
+from app.services.pdf.reading import ocr, pdf_pages, router
+from app.services.pdf import pipeline
 from tests.test_api import H, client, mk, up, wait  # noqa: F401  (client is a fixture)
 
 SAMPLE = Path(__file__).resolve().parents[2] / "sample_data" / "MSFT_10-Q_2026-04-29_000119312526191507.pdf"
@@ -57,12 +57,26 @@ def test_coverage_notices_a_number_the_table_lost(tmp_path):
     assert full == 1.0 and partial < digital.COVERAGE_OK and missing == ["1200"]
 
 
-def test_an_incomplete_table_is_flagged_and_escalates(tmp_path, monkeypatch):
+def _broken_table(tmp_path):
     pdf = str(tmp_path / "t.pdf")
     _table_pdf(pdf, ROWS)
     info = pdf_pages.analyze_page(pdf, 1)
     broken = [{**info["tables"][0], "rows": [[("" if c == "1,200" else c) for c in r] for r in info["tables"][0]["rows"]]}]
-    lines = [l for l in info["text"].splitlines() if l.strip()]
+    return pdf, [l for l in info["text"].splitlines() if l.strip()], broken
+
+
+def test_a_table_missing_a_number_is_repaired_from_the_pages_own_words(tmp_path, monkeypatch):
+    pdf, lines, broken = _broken_table(tmp_path)
+    monkeypatch.setenv("DISCOVER_DIGITAL_MODEL", "auto")
+    res = asyncio.run(digital.read_page(pdf, 1, lines, broken))
+    assert not res["unverified"]                                                         # the second reading found the number, so nothing is in doubt
+    revenue = [r for rows in res["tables"].values() for r in rows if r["item"]["value"] == "Revenue"][0]
+    assert revenue["2026"]["value"] == "1,200" and revenue["2026"]["status"] == "agreed"
+
+
+def test_an_incomplete_table_is_flagged_and_escalates(tmp_path, monkeypatch):
+    pdf, lines, broken = _broken_table(tmp_path)
+    monkeypatch.setattr(digital, "grid_alternative", lambda *a, **k: None)               # when no second reading can find the number either
     monkeypatch.setenv("DISCOVER_DIGITAL_MODEL", "auto")
     res = asyncio.run(digital.read_page(pdf, 1, lines, broken))
     assert res["unverified"] and any(c["status"] == "review" and "not captured" in c["reason"]

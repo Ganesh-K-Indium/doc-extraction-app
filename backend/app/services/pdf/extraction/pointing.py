@@ -61,7 +61,7 @@ def enabled() -> bool:
 
 def _render(path: str, page_num: int):
     import numpy as np
-    from app.services.reading import pdf_pages
+    from app.services.pdf.reading import pdf_pages
     with pdf_pages.FITZ_LOCK, pdf_pages.open_pdf(path) as pdf:
         page = pdf[page_num - 1]
         pix = page.get_pixmap(dpi=DPI)
@@ -126,7 +126,7 @@ def by_reading(cells: List[Dict[str, Any]], found: List[Mark]) -> Dict[int, int]
     """Values the local detector read closely enough to place without a model: {cell index: mark index}. A value takes the one
     line whose reading is clearly nearest to it, and each line goes to at most one value (the closest)."""
     from difflib import SequenceMatcher
-    from app.services.reading import locate
+    from app.services.pdf.reading import locate
     scored = []
     for ci, c in enumerate(cells):
         v = locate.alnum(str(c["value"]))
@@ -148,7 +148,7 @@ def by_reading(cells: List[Dict[str, Any]], found: List[Mark]) -> Dict[int, int]
 def _without_labels(path: str, page_num: int, boxes: List[Mark], labels: List[str], sx: float, sy: float) -> List[Mark]:
     """`boxes` less those holding nothing but a field's printed label ("ALT.", "NAME"): a value is never there, and a numbered
     label next to its value is what a model points at by mistake. A box holding a label and its value together is kept."""
-    from app.services.reading import locate
+    from app.services.pdf.reading import locate
     names = {locate.alnum(l) for l in labels if len(locate.alnum(l)) >= 2}
     if not names:
         return boxes
@@ -210,7 +210,7 @@ def parse(text: str) -> Dict[str, List[int]]:
 def _agrees(text: Optional[str], value: str) -> bool:
     """Does what the model says is in a box belong to the value? A box it read as something else is a misread number."""
     from difflib import SequenceMatcher
-    from app.services.reading import locate
+    from app.services.pdf.reading import locate
     if text is None:
         return True
     t, v = locate.alnum(text), locate.alnum(value)

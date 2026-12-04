@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from app.services.docx import views
 from app.services.docx.reports import _paragraphs
-from app.services.extraction.structure import _ENTITIES as ENTITY_PATTERNS
+from app.services.common.entities import ENTITIES as ENTITY_PATTERNS
 
 UNIT = "section"
 HEADER_CELL_CHARS = 40          # a first row of cells this short, each a label rather than a sentence, is the table's header

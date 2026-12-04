@@ -1,20 +1,16 @@
 """
 Templates from examples, so nobody writes JSON by hand:
 
-  draft_from_blank   a scan or PDF of an empty form -> a draft template (fields, types, required marks, choice groups,
-                     tables) and the registry entry that makes the app recognise that form
-  from_discovery     an extraction that was reviewed -> the same, built from the discovered fields
+  from_discovery     an extraction that was reviewed (a PDF's or a Word document's) -> a draft template built from the discovered fields
+  (a scan or PDF of an empty form -> a draft template is the PDF side's job: pdf/blank_form.py)
 
 Drafts are returned for a person to correct; nothing is registered until it is saved (validate_template guards that).
 """
-import asyncio
 import re
 from typing import Any, Dict, List, Optional
 
 from app.services.documents import classify
-from app.services.extraction import discover
-from app.services.extraction.discover import _canon
-from app.services.reading import pdf_pages, ocr
+from app.services.common.keys import canon as _canon, slug, unique
 
 FIELD_TYPES = {"text", "date", "phone", "state", "zip", "npi", "tax_id", "icd10", "number", "currency", "email", "id",
                "enum", "multi_enum", "checkbox"}
@@ -32,14 +28,14 @@ def _entry(doc_type: str, title: str) -> Dict[str, Any]:
 def build(title: str, fields: List[Dict[str, Any]], groups: List[Dict[str, Any]], tables: List[Dict[str, Any]], single_page: bool) -> Dict[str, Any]:
     """Assemble a template dict from normalised draft pieces."""
     title = title or "Untitled document"
-    doc_type = discover.slug(title) or "custom_document"
+    doc_type = slug(title) or "custom_document"
     sections: Dict[str, Dict[str, Any]] = {}
     used: Dict[str, int] = {}
 
     def add(section: Optional[str], f: Dict[str, Any]) -> None:
-        sid = discover.slug(section) or "main"
+        sid = slug(section) or "main"
         sec = sections.setdefault(sid, {"id": sid, "header": section if sid != "main" else None, "fields": []})
-        base = (f"{sid}." if sid != "main" else "") + (discover.slug(f["label"]) or "field")
+        base = (f"{sid}." if sid != "main" else "") + (slug(f["label"]) or "field")
         used[base] = used.get(base, 0) + 1
         sec["fields"].append({**f, "key": base if used[base] == 1 else f"{base}_{used[base]}"})
 
@@ -51,37 +47,11 @@ def build(title: str, fields: List[Dict[str, Any]], groups: List[Dict[str, Any]]
                                **({"required": True} if g.get("required") else {})})
     tbls = []
     for n, t in enumerate(tables):
-        cols = discover._unique([discover.slug(c["label"]) or f"col_{i + 1}" for i, c in enumerate(t["columns"])])
-        tbls.append({"key": discover.slug(t.get("title")) or f"table_{n + 1}", "header": t.get("title"),
+        cols = unique([slug(c["label"]) or f"col_{i + 1}" for i, c in enumerate(t["columns"])])
+        tbls.append({"key": slug(t.get("title")) or f"table_{n + 1}", "header": t.get("title"),
                      "columns": [{"key": k, "label": c["label"], **({"required": True} if c.get("required") else {})} for k, c in zip(cols, t["columns"])]})
     return {"template_id": f"custom-{doc_type}", "doc_type": doc_type, "title": title, "single_page": single_page,
             "sections": list(sections.values()), "tables": tbls, "canonical": {}, "rules": []}
-
-
-async def draft_from_blank(path: str, models: List[str], reader=None) -> Dict[str, Any]:
-    """Read every page of a blank form with the first (stronger) model and draft a template."""
-    n = await asyncio.to_thread(pdf_pages.page_count, path)
-    reader = reader or discover._read
-    fields: List[Dict[str, Any]] = []
-    groups: List[Dict[str, Any]] = []
-    tables: List[Dict[str, Any]] = []
-    title = None
-    seen: "set[str]" = set()
-    for page in range(1, n + 1):
-        jpeg = await asyncio.to_thread(pdf_pages.render_jpeg, path, page)
-        got = discover.parse(await asyncio.wait_for(reader(models[0], jpeg, discover.BLANK_PROMPT), ocr.ENGINE_TIMEOUT_SECONDS + 5))
-        title = title or got["title"]
-        # a block printed at the top of every page (patient name, record number, date) is one field of the form, listed once
-        new_fields = [f for f in got["fields"] if _canon(f["label"]) not in seen]
-        new_groups = [g for g in got["choice_groups"] if _canon(g["label"]) not in seen]
-        seen |= {_canon(x["label"]) for x in got["fields"] + got["choice_groups"]}
-        fields += new_fields
-        groups += new_groups
-        tables += [{"title": t["title"], "columns": [{"label": c, "required": False} for c in t["columns"]]} for t in got["tables"]]
-    asked = {_canon(g["label"]) for g in groups}
-    fields = [f for f in fields if _canon(f["label"]) not in asked]            # a question with boxes is a choice, not also a blank to write in
-    tpl = build(title or "Untitled document", fields, groups, tables, single_page=(n == 1))
-    return {"template": tpl, "entry": _entry(tpl["doc_type"], tpl["title"])}
 
 
 def from_discovery(form: Dict[str, Any], title: Optional[str]) -> Dict[str, Any]:
@@ -189,29 +159,3 @@ def delete_custom_type(workspace_id: str, doc_type: str) -> bool:
         s.delete(row)
         s.commit()
         return True
-
-
-def locate_fields(path: str, template: Dict[str, Any]) -> None:
-    """Add `page` and `bbox` (where its label sits on the blank form) to each drafted field, so the draft screen can show
-    exactly what was found. Section headings narrow the search, so "First Name" in the member block and in the provider
-    block land in their own places. Fields it cannot place are left without a location."""
-    import tempfile
-    from pathlib import Path
-    from app.services.extraction import form_extractor
-    from app.services.reading import locate
-
-    n = pdf_pages.page_count(path)
-    with tempfile.TemporaryDirectory() as tmp:
-        work = str(Path(tmp) / "blank.work.pdf")
-        pdf_pages.build_work_pdf(path, work, pdf_pages.scanned_pages(path))
-        bands = {p: form_extractor._bands(work, p, template) for p in range(1, n + 1)}
-        for sec in template["sections"]:
-            for f in sec["fields"]:
-                for page in range(1, n + 1):
-                    if sec.get("header") and sec["id"] not in bands[page]:
-                        continue                                  # this section's heading is not on this page
-                    band = bands[page].get(sec["id"], (0.0, 1e9))
-                    hit = locate.find_with_text(work, page, f["label"], None, band)
-                    if hit and hit[2] >= 0.85:
-                        f["page"], f["bbox"] = page, hit[0]
-                        break

@@ -185,7 +185,7 @@ def _stub_model(monkeypatch, calls):
     from types import SimpleNamespace
     from app import config
     from app.api import extractions
-    from app.services.extraction import figures
+    from app.services.common import vision as figures
     monkeypatch.setattr(config, "llm_enabled", lambda: True)
     monkeypatch.setattr(extractions.plans, "for_workspace", lambda *a, **k: SimpleNamespace(extract_models=["stub-model"], fingerprint=lambda: "stub"))
 

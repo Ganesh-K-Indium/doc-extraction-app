@@ -4,8 +4,9 @@ import os
 
 import pytest
 
-from app.services.extraction import digital, discover, figures
-from app.services.reading import pdf_pages
+from app.services.pdf.extraction import digital, discover, figures
+from app.services.common import vision
+from app.services.pdf.reading import pdf_pages
 
 SAMPLES = os.path.join(os.path.dirname(__file__), "..", "..", "sample_data", "healthcare")
 WHO = os.path.join(SAMPLES, "public_health", "who_ncd_profile_usa_2011.pdf")
@@ -30,7 +31,7 @@ def test_a_value_on_an_axis_scale_is_still_an_estimate():
     reading = {"chart": {"series": [{"points": [{"y": "131", "printed": True}, {"y": "35%", "printed": True}, {"y": "5.6", "printed": False}]}]}}
     pts = figures.check_printed(reading, ["119 121 123 125 127 129 131 133", "CVD 35%", "5.0 5.2 5.4 5.6 5.8 6.0"])["chart"]["series"][0]["points"]
     assert [p["estimated"] for p in pts] == [True, False, True]
-    assert figures._scales(["1980", "1984", "1988", "35", "23"]) == {"1980", "1984", "1988"}
+    assert vision._scales(["1980", "1984", "1988", "35", "23"]) == {"1980", "1984", "1988"}
 
 
 @need(WHO)

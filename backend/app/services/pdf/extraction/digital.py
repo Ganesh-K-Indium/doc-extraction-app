@@ -23,8 +23,9 @@ from collections import Counter
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from app import config
-from app.services.extraction import kv, labels
-from app.services.reading import locate, pdf_pages
+from app.services.common import labels
+from app.services.pdf.extraction import kv
+from app.services.pdf.reading import locate, pdf_pages
 
 logger = logging.getLogger("app.services.digital")
 

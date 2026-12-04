@@ -22,39 +22,17 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 from app import config
 from app.engines.ocr import local
 from app.engines.strategy import ladder, plan as plans
+from app.services.documents.registry import AUTO, DISCOVER, TEMPLATE_DIR, load_template, type_templates, valid_choice   # noqa: F401  (the registry of document types is shared with Word)
 from app.services.documents import classify
 from app.services.quality import cross, validation
-from app.services.extraction import align, digital, discover, figures, form_extractor, kv, remainder, structure
-from app.services.reading import ocr, pdf_pages, router, tess
+from app.services.pdf.extraction import align, digital, discover, figures, form_extractor, kv, remainder, structure
+from app.services.pdf.reading import ocr, pdf_pages, router, tess
 
-logger = logging.getLogger("app.services.pipeline")
+logger = logging.getLogger("app.services.pdf.pipeline")
 
-TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
 PAGE_CONCURRENCY = 4
-AUTO, DISCOVER = "auto", "discover"
 
 Progress = Callable[[str, int, int], None]
-
-
-def load_template(name: str) -> Dict[str, Any]:
-    """Built-in templates ship with the app; custom ones belong to the workspace in force."""
-    from app.services.documents import workspace_types
-    f = TEMPLATE_DIR / f"{name}.json"
-    if f.is_file():
-        return json.loads(f.read_text())
-    custom = workspace_types.template(name)
-    if custom is not None:
-        return custom
-    raise FileNotFoundError(f"No template named {name!r}")
-
-
-def type_templates() -> Dict[str, str]:
-    return {d["type"]: d["template"] for d in classify.all_types() if d.get("template")}
-
-
-def valid_choice(choice: str) -> bool:
-    """'auto' (detect), 'discover' (read as one document with no template) or any registered type with a template."""
-    return choice in (AUTO, DISCOVER) or choice in type_templates()
 
 
 def work_path(path: str) -> str:
@@ -274,7 +252,7 @@ def _ground_from_layout(forms: List[Dict[str, Any]], by_num: Dict[int, Dict[str,
     Tesseract's: a word it missed or misread leaves a value the models read correctly with no highlight. The page's layout (the local engine's
     reading, or the model's text placed on it) is a second record of where each word is, so the value is searched for there. A value
     that is a list (a choice among several) is placed by its items. Nothing is guessed: the same match the first search needs."""
-    from app.services.reading import locate
+    from app.services.pdf.reading import locate
     found = 0
     words: Dict[int, List[Any]] = {}
     for cell in _cells_of(forms):

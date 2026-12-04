@@ -12,8 +12,8 @@ from app.api.deps import require_key, workspace
 from app.engines.strategy import plan as plans
 from app import db
 from app.services.documents import classify, suggest, template_draft, workspace_types
-from app.services.reading import ocr
-from app.services import pipeline
+from app.services.pdf.reading import ocr
+from app.services.pdf import blank_form, pipeline
 
 logger = logging.getLogger("app.api.templates")
 router = APIRouter(prefix="/api/workspaces/{workspace_id}/templates", tags=["templates"], dependencies=[Depends(require_key), Depends(workspace)])
@@ -33,9 +33,9 @@ async def draft(workspace_id: str, file: UploadFile = File(...)):
         path = Path(tmp) / "blank.pdf"
         path.write_bytes(data)
         try:
-            drafted = await template_draft.draft_from_blank(str(path), plans.for_workspace(workspace_id).extract_models)
+            drafted = await blank_form.draft_from_blank(str(path), plans.for_workspace(workspace_id).extract_models)
             try:  # best effort: a draft without locations is still a draft
-                await asyncio.to_thread(template_draft.locate_fields, str(path), drafted["template"])
+                await asyncio.to_thread(blank_form.locate_fields, str(path), drafted["template"])
             except Exception:
                 logger.exception("Could not locate the drafted fields on the blank form")
             return drafted

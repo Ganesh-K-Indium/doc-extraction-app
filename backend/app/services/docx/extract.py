@@ -23,7 +23,7 @@ from app.services.docx import comments as comments_mod, forms as forms_mod, imag
 from app.services.docx.body import BodyParser, ChangeLog, reading_check
 from app.services.docx.numbering import Numbering, Styles
 from app.services.docx.ooxml import W, attr, val
-from app.services.extraction.structure import _ENTITIES as ENTITY_PATTERNS
+from app.services.common.entities import ENTITIES as ENTITY_PATTERNS
 
 Progress = Callable[[str, int, int], None]
 
@@ -108,18 +108,18 @@ def process(path: str, progress: Optional[Progress] = None, template_choice: str
 
 def _template_for(result: Dict[str, Any], choice: str) -> Optional[Dict[str, Any]]:
     """The template this document is read against: the one the person chose, or (automatic) the one its title and opening text match. None reads it without one."""
-    from app.services import pipeline
+    from app.services.documents import registry
     from app.services.documents import classify
-    if choice == pipeline.DISCOVER:
+    if choice == registry.DISCOVER:
         return None
-    templates = pipeline.type_templates()
-    if choice != pipeline.AUTO:
+    templates = registry.type_templates()
+    if choice != registry.AUTO:
         name = templates.get(choice)
-        return pipeline.load_template(name) if name else None
+        return registry.load_template(name) if name else None
     head = "\n".join([s["title"] for s in result["sections"][:12]] + [views.render(result["blocks"], views.FINAL)[:2500]])
     got = classify.classify_text(head)
     name = templates.get(got["type"]) if got["type"] not in ("unknown", "blank_or_logo") else None
-    return pipeline.load_template(name) if name else None
+    return registry.load_template(name) if name else None
 
 
 def _attach_forms(result: Dict[str, Any], choice: str, name: str) -> None:

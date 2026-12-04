@@ -22,7 +22,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from app import config
-from app.services.extraction import normalize as N
+from app.services.common import normalize as N
 
 logger = logging.getLogger("app.services.adjudicate")
 

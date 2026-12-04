@@ -1,5 +1,5 @@
 """The structure of a page from its layout alone (services/extraction/structure.py)."""
-from app.services.extraction import structure as st
+from app.services.pdf.extraction import structure as st
 
 
 def row(y, *cells, h=0.012):
@@ -91,7 +91,8 @@ def test_the_pipeline_gives_every_page_a_structure_and_the_export_groups_it_by_d
     import asyncio
     import tempfile
     from types import SimpleNamespace
-    from app.services import export, pipeline
+    from app.services import export
+    from app.services.pdf import pipeline
     from tests.make_packet import build
     path = tempfile.mkdtemp() + "/packet.pdf"
     build(path)
@@ -131,7 +132,7 @@ def _ref():
 
 
 def test_vision_text_takes_the_positions_of_the_matching_reference_cells():
-    from app.services.extraction import align
+    from app.services.pdf.extraction import align
     vision = ["Sample Health Associates", "25 Testway Ave Ste 201", "Testville NJ 07001", "Physical Therapy", "Initial",
               "Patient Name: Morgan Taylor | Visit No.: 1"]
     rows, coverage = align.place(vision, _ref())
@@ -143,7 +144,7 @@ def test_vision_text_takes_the_positions_of_the_matching_reference_cells():
 
 
 def test_the_vision_models_words_are_kept_not_tesseracts():
-    from app.services.extraction import align
+    from app.services.pdf.extraction import align
     ref = _ref()
     ref[3] = [("Patient Narne: Morgan Tayler", 0.1, 0.16, 0.4, 0.172), ("Visit No.: l", 0.6, 0.16, 0.7, 0.172)]      # Tesseract misread
     rows, _ = align.place(["Sample Health Associates", "Patient Name: Morgan Taylor | Visit No.: 1"], ref)
@@ -151,7 +152,7 @@ def test_the_vision_models_words_are_kept_not_tesseracts():
 
 
 def test_a_paragraph_the_model_joined_is_spread_back_over_the_rows_it_came_from():
-    from app.services.extraction import align
+    from app.services.pdf.extraction import align
     para = "Taylor is a 51 year old female with neck pain starting four weeks ago and it has not stopped since then"
     rows, coverage = align.place(["Sample Health Associates", para], _ref())
     ys = sorted({round(c[2], 3) for r in rows for c in r if c[0] != "Sample Health Associates"})
@@ -160,13 +161,13 @@ def test_a_paragraph_the_model_joined_is_spread_back_over_the_rows_it_came_from(
 
 
 def test_a_page_that_mostly_does_not_match_is_refused_rather_than_guessed():
-    from app.services.extraction import align
+    from app.services.pdf.extraction import align
     vision = ["Totally different words here", "Nothing like the reference text at all", "Another unrelated line of text", "Sample Health Associates"]
     assert align.place(vision, _ref()) is None
 
 
 def test_the_same_text_twice_is_not_placed_on_one_cell_twice():
-    from app.services.extraction import align
+    from app.services.pdf.extraction import align
     ref = [[("Yes please confirm", 0.1, 0.1, 0.4, 0.112)], [("Yes please confirm", 0.1, 0.3, 0.4, 0.312)]]
     rows, _ = align.place(["Yes please confirm", "Yes please confirm"], ref)
     assert sorted(round(c[2], 2) for r in rows for c in r) == [0.1, 0.3]
@@ -192,8 +193,8 @@ def test_a_vision_read_page_in_the_pipeline_gets_positions_when_it_matches_and_s
     import asyncio
     import tempfile
     import pytest
-    from app.services import pipeline
-    from app.services.reading.tess import available
+    from app.services.pdf import pipeline
+    from app.services.pdf.reading.tess import available
     if not available():
         pytest.skip("Tesseract is not installed")
     lines = ["Quarterly Statement", "Patient Name: Morgan Taylor", "Date of Birth: 01/15/1975", "Total due $1,250.00 on 08/12/2026"]
@@ -216,8 +217,8 @@ def test_a_vision_read_page_that_does_not_match_keeps_a_text_only_structure_and_
     import asyncio
     import tempfile
     import pytest
-    from app.services import pipeline
-    from app.services.reading.tess import available
+    from app.services.pdf import pipeline
+    from app.services.pdf.reading.tess import available
     if not available():
         pytest.skip("Tesseract is not installed")
     path = tempfile.mkdtemp() + "/scan.pdf"
@@ -267,7 +268,7 @@ def test_ocr_noise_is_never_used_as_a_title_and_a_poor_reading_offers_only_a_kin
 
 
 def test_the_pipeline_labels_an_unnamed_page_and_keeps_its_type_unknown_for_routing():
-    from app.services import pipeline
+    from app.services.pdf import pipeline
     blocks = {"blocks": [_h("BALANCE SHEETS", 3)]}
     got = pipeline._classify_page("BALANCE SHEETS\nCash and equivalents 1,200\nTotal assets 9,400 and more words here to pass", blocks, {"confidence": 0.95})
     assert got["type"] == "unknown" and got["label"] == "BALANCE SHEETS" and got["by"] == "layout"
@@ -278,10 +279,10 @@ def test_the_pipeline_labels_an_unnamed_page_and_keeps_its_type_unknown_for_rout
 
 
 def test_generic_labels_are_not_offered_as_what_a_file_turned_out_to_be():
-    from app.api import extractions
+    from app.api import extraction_common
     from types import SimpleNamespace
     ex = SimpleNamespace(result={"forms": [], "documents": [{"doc_index": 0, "label": "Other document"}, {"doc_index": 1, "label": "Unclassified"}, {"doc_index": 2, "label": "SEC Form 10-Q"}]})
-    assert extractions._labels(ex) == ["SEC Form 10-Q"]
+    assert extraction_common._labels(ex) == ["SEC Form 10-Q"]
 
 
 # -- a title Tesseract spreads over pieces of different count, and pages that continue a document ------------------------------
@@ -295,7 +296,7 @@ def test_a_title_in_the_right_column_is_found_when_the_neighbouring_lines_are_cu
 
 
 def test_a_page_inside_a_recognised_document_is_labelled_as_its_continuation_without_changing_its_type():
-    from app.services import pipeline
+    from app.services.pdf import pipeline
     pages = {1: {"classification": {"type": "pt_initial_exam", "label": "Physical therapy initial examination"}},
              2: {"classification": {"type": "unknown", "label": "Other document", "by": "layout"}},
              3: {"classification": {"type": "unknown", "label": "Other document", "by": "layout"}}}
