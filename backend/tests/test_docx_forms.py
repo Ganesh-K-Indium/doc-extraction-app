@@ -233,3 +233,16 @@ def test_definitions_are_not_fields_but_short_lone_answers_and_shared_blank_line
     f = fields(read(tmp_path, body))
     assert list(f) == ["name", "effective_date", "received_by", "entered_by"]
     assert f["effective_date"]["value"] == "01/01/2027" and f["received_by"]["status"] == "empty" and f["entered_by"]["status"] == "empty"
+
+
+def test_a_repeating_section_table_is_read_in_full_and_the_control_around_it_is_not_a_field(tmp_path):
+    def cell_ctl(alias, text):
+        return "<w:tc>" + sdt("text", text, alias=alias, inline=False) + "</w:tc>"
+    row = lambda a, b: "<w:tr>" + cell_ctl(a, "1") + cell_ctl(b, "2") + "</w:tr>"
+    wrapped = lambda *rows: "<w:sdt><w:sdtPr><w:alias w:val=\"Rows\"/></w:sdtPr><w:sdtContent>" + "".join(rows) + "</w:sdtContent></w:sdt>"
+    tbl = "<w:tbl><w:tblGrid/>" + row("A1", "A2") + wrapped(row("B1", "B2"), row("C1", "C2")) + "</w:tbl>"
+    body = "<w:sdt><w:sdtPr><w:alias w:val=\"MyTable\"/></w:sdtPr><w:sdtContent>" + tbl + "</w:sdtContent></w:sdt>"
+    r = read(tmp_path, body)
+    assert r["audit"]["ok"], r["audit"]                                                             # no text of the file is lost
+    assert len([b for b in r["blocks"] if b["type"] == "table"][0]["rows"]) == 3                    # the rows inside the wrapper are rows of the table
+    assert [c["label"] for c in fields(r).values()] == ["A1", "A2", "B1", "B2", "C1", "C2"]

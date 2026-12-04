@@ -154,6 +154,17 @@ select { padding-right: 8px; }
   .docs { grid-template-columns: minmax(0, 1fr); }
   .docs__side { position: static; order: -1; }
 }
+/* with the menu open the page has less room: the layout stays where it is and the table drops its two least important columns (Read as, Pages)
+   instead, so Tokens and Delete stay in view and nothing jumps when the menu opens or folds */
+@media (min-width: 1181px) and (max-width: 1500px) {
+  .app:not(.app--rail) .ledger :is(th, td):nth-child(3), .app:not(.app--rail) .ledger :is(th, td):nth-child(4) { display: none; }
+}
+@media (min-width: 1181px) and (max-width: 1320px) {
+  .app--rail .ledger :is(th, td):nth-child(3), .app--rail .ledger :is(th, td):nth-child(4) { display: none; }
+}
+/* and when the table still has to scroll sideways, the Delete button stays at its right edge */
+.tablewrap .ledger tbody td:last-child, .tablewrap .ledger thead td:last-child { position: sticky; right: 0; background: var(--surface); box-shadow: -1px 0 0 var(--line); }
+.tablewrap .ledger tbody tr:hover > td:last-child { background: var(--canvas); }
 
 /* ---------- Reading engines and settings: two columns of cards ---------- */
 .rd, .st { padding-bottom: 0; }

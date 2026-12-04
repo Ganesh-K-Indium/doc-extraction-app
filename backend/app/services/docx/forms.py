@@ -148,7 +148,7 @@ def extract(result: Dict[str, Any]) -> Dict[str, Any]:
 
     # 1. content controls and legacy form fields
     for c in sorted(result.get("controls", []), key=lambda x: x["seq"]):
-        if c["kind"] == "picture":
+        if c["kind"] == "picture" or c.get("container"):
             continue
         label = _label_for_control(c, ix, tables) or f"Field {len(items) + 1}"
         sid, title = sec_of(c["block"])

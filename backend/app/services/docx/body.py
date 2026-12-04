@@ -481,6 +481,7 @@ class BodyParser:
             ctl["end"] = self._typed(par) if par is not None else None
             if par is None and out:
                 ctl["block"] = out[0]["id"]
+                ctl["container"] = any(b["type"] == "table" for b in out)          # a control around a whole table holds the table, not a value: its cells are the values
             self._close(ctl)
         return out
 
@@ -585,7 +586,7 @@ class BodyParser:
                 if ch.tag == W + "tblGridChange":
                     out["changes"].append(self.log.add(ch, "table_fmt", self.part, bid))
             out["grid"] = len(grid.findall(W + "gridCol"))
-        for r, tr in enumerate(tbl.findall(W + "tr")):
+        for tr in _through_controls(tbl, "tr"):                    # a repeating section wraps its rows in w:sdt
             out["rows"].append(self._row(tr, bid))
         self._spans(out)
         return out
@@ -615,7 +616,7 @@ class BodyParser:
         if ex is not None and ex.find(W + "tblPrExChange") is not None:
             row["changes"].append(self.log.add(ex.find(W + "tblPrExChange"), "row_fmt", self.part, table_id))
         col = before
-        for tc in tr.findall(W + "tc"):
+        for tc in _through_controls(tr, "tc"):                     # a cell can sit in a content control too
             cell: Dict[str, Any] = {"col": col, "colspan": 1, "rowspan": 1, "vmerge": None, "status": None, "changes": [], "blocks": []}
             cpr = tc.find(W + "tcPr")
             if cpr is not None:
@@ -653,6 +654,17 @@ class BodyParser:
                         break
                     span += 1
                 cell["rowspan"] = span
+
+
+def _through_controls(parent: ET.Element, name: str):
+    """The `name` children of `parent`, in order, including those inside content controls (w:sdt / w:sdtContent) that wrap rows or cells."""
+    for ch in parent:
+        if ch.tag == W + name:
+            yield ch
+        elif ch.tag == W + "sdt":
+            content = ch.find(W + "sdtContent")
+            if content is not None:
+                yield from _through_controls(content, name)
 
 
 def reading_check(root: ET.Element, parser: BodyParser) -> Dict[str, Any]:
