@@ -889,9 +889,14 @@ def _clean(reply: Any) -> Dict[str, Any]:
 
 async def read(path: str, page_num: int, box: BBox, labels: List[str], model: str, ask=None, fresh: bool = False,
                legend: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
-    """Read one figure: one crop, one model, one reply. `ask(model, jpeg, prompt)` is injectable for tests. The same crop read by the
-    same model is answered from memory, unless `fresh`: a person asked to read it again because the first reading was wrong."""
+    """Read one figure of a PDF page: crop it, then read the crop (see read_image)."""
     jpeg = await asyncio.to_thread(crop_jpeg, path, page_num, box)
+    return await read_image(jpeg, labels, model, ask, fresh, legend)
+
+
+async def read_image(jpeg: bytes, labels: List[str], model: str, ask=None, fresh: bool = False, legend: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+    """Read one figure from its picture: one image, one model, one reply. `ask(model, jpeg, prompt)` is injectable for tests. The same picture read by the
+    same model is answered from memory, unless `fresh`: a person asked to read it again because the first reading was wrong. A Word document's images are read here too."""
     prompt = PROMPT + ("\n\nText that code found printed on this figure (use it for labels and for any value you report as printed):\n"
                        + " | ".join(labels[:MAX_LABELS]) if labels else "")
     if legend:                            # printed elsewhere on the page (one legend under a row of charts), matched to this one by colour

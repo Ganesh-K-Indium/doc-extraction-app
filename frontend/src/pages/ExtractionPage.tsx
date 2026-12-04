@@ -222,7 +222,7 @@ export default function ExtractionPage() {
                                 restDone={f => forms.some(x => x.remainder_of === f.doc_index) || (data.fields?.rest_checked ?? []).includes(f.doc_index)}
                                 readingDoc={reading} restNote={active ? restNote[active.doc_index] : undefined} savedAs={active ? saved[active.doc_index] : undefined}
                                 onOpenDoc={openDoc} onSelect={select} onSave={save} onJump={jump} onPromote={promote} onReadRest={readRest} />)}
-                        {tab === 'pages' && data.pages && <PagesTab pages={data.pages} busy={rereading} onOpen={n => jump(n)} onJump={jump} onReread={n => reread({ pages: [n] })}
+                        {tab === 'pages' && data.pages && <PagesTab pages={data.pages} busy={rereading} onOpen={n => jump(n)} onJump={(page, bbox) => jump(page, bbox)} onReread={n => reread({ pages: [n] })}
                             figures={{ wid, id, canRead, busy: figBusy, onRead: (page, index, force) => readFigures({ page, index, force }), onEdit: editFigure, onRemove: removeFigureItem }} onReadAllFigures={() => readFigures({ all: true })} />}
                         {tab === 'findings' && <FindingsTab findings={findings} onOpen={findingJump} />}
                         {tab === 'json' && <JsonView fields={data.fields} pages={data.pages} structure={data.structure} onDownload={kind => api.download(wid, id, kind, data.filename)} />}

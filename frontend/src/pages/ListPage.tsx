@@ -19,6 +19,15 @@ const inView = (x: Summary, v: View) =>
 /** How a file was read, in plain words: code reads digital pages, models read scans and handwriting. */
 function ReadBy({ x }: { x: Summary }) {
     const s = x.stats;
+    if (x.kind === 'docx') {
+        const n = s?.revisions?.total ?? 0;
+        return (
+            <span className="kinds">
+                <span className="kind kind--digital" title="A Word document, read from its own text: exact, with no OCR and no model">Word</span>
+                {n > 0 && <span className="kind" title="Tracked changes in the file (not counting the table of contents)">{n.toLocaleString()} changes</span>}
+                {s?.comments && s.comments.total > 0 && <span className="kind" title="Comment threads: open and resolved">{s.comments.threads} comments</span>}
+            </span>);
+    }
     if (!s || s.digital_pages === undefined) return null;
     return (
         <span className="kinds">
@@ -77,8 +86,8 @@ export default function ListPage() {
     const doneCount = items?.filter(x => x.status === 'done').length ?? 0;
 
     const upload = async (picked: FileList | File[] | null | undefined) => {
-        const files = Array.from(picked ?? []).filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
-        if (!files.length) { if (picked && Array.from(picked).length) setError('Only PDF files can be read.'); return; }
+        const files = Array.from(picked ?? []).filter(f => /\.(pdf|docx)$/i.test(f.name) || f.type === 'application/pdf');
+        if (!files.length) { if (picked && Array.from(picked).length) setError('Only PDF and Word (.docx) files can be read.'); return; }
         setError(''); setNotes([]);
         const failed: string[] = [];
         let last = '';
@@ -102,7 +111,7 @@ export default function ListPage() {
         return list;
     }, [items, view, sort, query]);
 
-    const hint = choice === 'auto' ? 'Known document types use their template; anything else is read without one.'
+    const hint = choice === 'auto' ? 'For PDFs, known document types use their template; anything else is read without one.'
         : choice === 'discover' ? 'The whole file is read as one document, with no template.'
             : 'Every page is read with the template you picked. For a packet of several documents, use automatic detection.';
 
@@ -119,7 +128,7 @@ export default function ListPage() {
                 {items && items.length > 0 && (
                     <div className="kpis" aria-label="This workspace">
                         <div className="kpi"><b>{items.length}</b><span>Documents</span></div>
-                        <div className={toCheckTotal ? 'kpi kpi--flag' : 'kpi'}><b>{toCheckTotal}</b><span>Values to check</span></div>
+                        <div className={toCheckTotal ? 'kpi kpi--flag' : 'kpi'} title="Values to check in PDFs, and comment threads still open in Word documents"><b>{toCheckTotal}</b><span>To check</span></div>
                         {reading > 0 && <div className="kpi"><b>{reading}</b><span>Reading now</span></div>}
                     </div>)}
             </header>
@@ -132,7 +141,7 @@ export default function ListPage() {
             <Suggestions wid={wid} refreshKey={doneCount} onSaved={() => { reload(); loadTypes(); }} onError={setError} />
 
             {items === null ? <p className="muted">Loading documents</p> : items.length === 0 ? (
-                <p className="empty">No documents in this workspace yet. Add PDFs with the panel beside this list to read their pages and fields.</p>
+                <p className="empty">No documents in this workspace yet. Add PDFs or Word documents with the panel beside this list: PDFs are read page by page into fields, Word documents into their text, tracked changes and comments.</p>
             ) : (
                 <>
                     <div className="listbar">
@@ -149,7 +158,7 @@ export default function ListPage() {
                     {rows.length === 0 ? <p className="empty">No documents match. {view !== 'all' || query ? <button className="link" onClick={() => { setView('all'); setQuery(''); setShown(PAGE); }}>Show all</button> : null}</p> : (
                         <div className="tablewrap">
                             <table className="ledger">
-                                <thead><tr><th scope="col">Document</th><th scope="col">State</th><th scope="col">Read as</th><th scope="col" className="num">Pages</th><th scope="col" className="num">To check</th><th scope="col" className="num">Errors</th><th scope="col" className="num" title="Model tokens used to read this file">Tokens</th><td /></tr></thead>
+                                <thead><tr><th scope="col">Document</th><th scope="col">State</th><th scope="col">Read as</th><th scope="col" className="num">Pages</th><th scope="col" className="num" title="Values to check in a PDF; comment threads still open in a Word document">To check</th><th scope="col" className="num">Errors</th><th scope="col" className="num" title="Model tokens used to read this file">Tokens</th><td /></tr></thead>
                                 <tbody>{rows.slice(0, shown).map(x => (
                                     <tr key={x.id}>
                                         <th scope="row"><Link to={`/app/w/${wid}/e/${x.id}`}>{x.filename}</Link>{x.labels && x.labels.length > 0 && <small className="ledger__sub">{x.labels.join(' · ')}</small>}<small className="ledger__sub ledger__when">{new Date(x.created_at + 'Z').toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small></th>
@@ -175,11 +184,11 @@ export default function ListPage() {
                     onDrop={e => { e.preventDefault(); setOver(false); upload(e.dataTransfer.files); }}>
                     <div>
                         <h2>Add documents</h2>
-                        <p className="muted">Drop one file or many. Digital pages are read straight from the PDF, so they cost no model calls. {hint}</p>
+                        <p className="muted">Drop one file or many. Digital PDF pages are read straight from the file, so they cost no model calls, and a Word document is read from its own text, with every tracked change and comment. {hint}</p>
                     </div>
                     <button type="button" className="drop" disabled={!!busy} onClick={() => input.current?.click()}>
                         <Icon name="upload" size={30} />
-                        <b>{busy || 'Drop PDFs here'}</b>
+                        <b>{busy || 'Drop PDFs or Word files here'}</b>
                         {!busy && <span>or choose files from your computer</span>}
                     </button>
                     <label className="intake__pick">Document type
@@ -207,7 +216,7 @@ export default function ListPage() {
                             onChange={e => { setReadFigures(e.target.checked); try { localStorage.setItem(FIGS_KEY, e.target.checked ? '1' : '0'); } catch { /* not kept: fine */ } }} />
                         <span>Read charts and pictures with a vision model <span className="muted">{llm ? '(one model call per figure)' : '(connect a model in Settings first)'}</span></span>
                     </label>
-                    <input ref={input} type="file" accept="application/pdf" multiple hidden onChange={e => upload(e.target.files)} />
+                    <input ref={input} type="file" accept="application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden onChange={e => upload(e.target.files)} />
                 </div>
             </aside>
             </div>

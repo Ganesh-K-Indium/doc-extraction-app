@@ -108,7 +108,6 @@ def delete(workspace_id: str):
         s.query(db.WorkspaceReading).filter_by(workspace_id=workspace_id).delete()
         s.delete(w)
         s.commit()
+    from app.api.extractions import remove_files
     for eid in ids:
-        pdf = config.UPLOAD_DIR / f"{eid}.pdf"
-        pdf.unlink(missing_ok=True)
-        pdf.with_suffix(".work.pdf").unlink(missing_ok=True)
+        remove_files(eid)

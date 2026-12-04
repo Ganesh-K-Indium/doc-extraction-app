@@ -19,18 +19,22 @@ export interface FigureTools {
     onEdit: (page: number, index: number, field: string, value: string) => Promise<void> | void;
     /** Take a wrong part, connection or chart point out of a reading. */
     onRemove: (page: number, index: number, field: string) => Promise<void> | void;
+    /** Where the picture comes from when it is not cropped from a PDF page (a Word document's own pictures): by its number. */
+    loadImage?: (index: number) => Promise<string>;
 }
 
 const KIND_LABEL: Record<string, string> = { chart: 'Chart', diagram: 'Diagram', drawing: 'Drawing', photo: 'Photo', table: 'Table', logo: 'Logo', other: 'Figure' };
 
-function FigureImage({ tools, page, index }: { tools: FigureTools; page: number; index: number }) {
+function FigureImage({ tools, page, index, icon }: { tools: FigureTools; page: number; index: number; icon?: boolean }) {
     const [src, setSrc] = useState<string | null>(null);
     const [big, setBig] = useState(false);
+    const { wid, id, loadImage } = tools;
     useEffect(() => {
         let url: string | null = null, live = true;
-        api.figureImage(tools.wid, tools.id, page, index).then(u => { if (live) { url = u; setSrc(u); } else URL.revokeObjectURL(u); }).catch(() => undefined);
+        (loadImage ? loadImage(index) : api.figureImage(wid, id, page, index)).then(u => { if (live) { url = u; setSrc(u); } else URL.revokeObjectURL(u); }).catch(() => undefined);
         return () => { live = false; if (url) URL.revokeObjectURL(url); };
-    }, [tools.wid, tools.id, page, index]);
+    }, [wid, id, loadImage, page, index]);
+    if (icon) return src ? <img className="rs-figure__icon" src={src} alt="" /> : <span className="rs-figure__icon rs-figure__icon--wait" aria-hidden="true" />;
     return src
         ? <button type="button" className="rs-figure__zoom" onClick={e => { e.stopPropagation(); setBig(b => !b); }} title={big ? 'Shrink' : 'Click to enlarge'} aria-label={big ? 'Shrink the figure' : 'Enlarge the figure'}>
             <img className={big ? 'rs-figure__img is-big' : 'rs-figure__img'} src={src} alt="" />
@@ -119,16 +123,24 @@ function ChartView({ chart, edit, remove }: { chart: NonNullable<FigureReading['
         </div>);
 }
 
-function FigureView({ block, page, onJump, tools }: { block: Extract<Block, { type: 'figure' }>; page: Page; onJump: (page: number, bbox?: BBox | null) => void; tools?: FigureTools }) {
+function FigureView({ block, page, onJump, tools }: { block: Extract<Block, { type: 'figure' }>; page: Page; onJump: (page: number, bbox?: BBox | null, at?: string) => void; tools?: FigureTools }) {
     const r = block.reading;
     const key = `${page.page}:${block.index}`;
     const working = tools?.busy === key || tools?.busy === 'all';
-    const go = () => onJump(page.page, toPoints(block, page));
+    const go = () => onJump(page.page, toPoints(block, page), block.at);
     const at = (field: string, v: string) => tools?.onEdit(page.page, block.index, field, v);
     const est = r?.chart ? r.chart.series.reduce((n, s) => n + s.points.filter(p => p.estimated).length, 0) : 0;
     const edited = !!r && (!!r.manually_corrected || !!r.chart?.series.some(s => s.manually_corrected || s.points.some(p => p.manually_corrected))
         || !!r.chart?.x_axis.manually_corrected || !!r.chart?.y_axis.manually_corrected || !!r.components?.some(c => c.manually_corrected) || !!r.connections?.some(c => c.manually_corrected));
     const state = !r ? { label: 'Not read', tone: 'muted' } : block.decorative ? { label: 'Decoration', tone: 'muted' } : edited ? { label: 'Edited by you', tone: 'warn' } : { label: 'Read by a model', tone: 'ok' };
+    // a logo or icon nobody has read is one line, not a card: the picture is shown at text size beside its place in the document
+    if (block.decorative && !r) {
+        return (
+            <figure className="rs-figure rs-figure--icon" onClick={go}>
+                {tools && <FigureImage tools={tools} page={page.page} index={block.index} icon />}
+                <figcaption>{block.caption ?? 'Icon'} <span className="muted">· small picture or icon, not read</span></figcaption>
+            </figure>);
+    }
     return (
         <figure className="rs-figure">
             <div className="rs-figure__top" onClick={go}>
@@ -216,8 +228,8 @@ function TableView({ block, onClick }: { block: Extract<Block, { type: 'table' }
         </div>);
 }
 
-function BlockView({ block, page, onJump, after, tools }: { block: Block; page: Page; onJump: (page: number, bbox?: BBox | null) => void; after?: Block; tools?: FigureTools }) {
-    const go = () => onJump(page.page, toPoints(block, page));
+function BlockView({ block, page, onJump, after, tools }: { block: Block; page: Page; onJump: (page: number, bbox?: BBox | null, at?: string) => void; after?: Block; tools?: FigureTools }) {
+    const go = () => onJump(page.page, toPoints(block, page), 'at' in block ? block.at : undefined);
     switch (block.type) {
         case 'heading': {
             const Tag = (block.level === 1 ? 'h3' : block.level === 2 ? 'h4' : 'h5') as 'h3' | 'h4' | 'h5';
@@ -252,7 +264,7 @@ function BlockView({ block, page, onJump, after, tools }: { block: Block; page: 
             return <FigureView block={block} page={page} onJump={onJump} tools={tools} />;
         case 'list': {
             const Tag = block.ordered ? 'ol' : 'ul';
-            return <Tag className="rs-list" onClick={go}>{block.items.map((t, i) => <li key={i}>{t}</li>)}</Tag>;
+            return <Tag className="rs-list" onClick={go}>{block.items.map((t, i) => <li key={i} onClick={block.items_at?.[i] ? e => { e.stopPropagation(); onJump(page.page, null, block.items_at?.[i]); } : undefined}>{t}</li>)}</Tag>;
         }
     }
 }
@@ -269,9 +281,9 @@ function EntityList({ entities }: { entities: { type: string; value: string }[] 
 }
 
 /** What is on one page: its blocks in reading order, then the dates, amounts and contacts found. Click a block to see it on the PDF. */
-export function Blocks({ page, onJump, tools }: { page: Page; onJump: (page: number, bbox?: BBox | null) => void; tools?: FigureTools }) {
+export function Blocks({ page, onJump, tools }: { page: Page; onJump: (page: number, bbox?: BBox | null, at?: string) => void; tools?: FigureTools }) {
     const st = page.structure;
-    if (!st || st.blocks.length === 0) return <p className="muted">{page.error ? 'This page could not be read.' : 'Nothing readable on this page.'}</p>;
+    if (!st || st.blocks.length === 0) return <p className="muted">{page.error ? 'This page could not be read.' : page.source === 'docx' ? 'Nothing in this section.' : 'Nothing readable on this page.'}</p>;
     return (
         <div className="rs-page">
             {!st.layout && <p className="rs-nolayout"><span className="rv-chip rv-chip--warn">No layout</span> Read without positions, so blocks cannot be shown on the page and tables are found from the text only.</p>}

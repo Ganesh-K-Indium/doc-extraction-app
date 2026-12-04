@@ -1,19 +1,22 @@
 import type { Form, Page, Stats } from '../api';
 
-export const EXTRACT_LABEL: Record<string, string> = { template_form: 'Read against a template', discover: 'Read without a template', kv: 'Read as label and value pairs', skip: 'Not extracted' };
+export const EXTRACT_LABEL: Record<string, string> = { docx: 'Read from the Word file', template_form: 'Read against a template', discover: 'Read without a template', kv: 'Read as label and value pairs', skip: 'Not extracted' };
 export const READER_LABEL: Record<string, string> = {
-    text_layer: 'embedded text, by code', ocr_dual: 'two vision readers', ocr_ladder: 'local OCR, with vision models if it was doubtful',
+    docx_xml: 'the Word file’s own text', text_layer: 'embedded text, by code', ocr_dual: 'two vision readers', ocr_ladder: 'local OCR, with vision models if it was doubtful',
     ocr_local: 'local OCR on this server', text_layer_unverified: 'the scanner’s own text (unverified)',
 };
 const ENGINE: Record<string, string> = { tesseract: 'Tesseract', rapidocr: 'RapidOCR', paddleocr: 'PaddleOCR', doctr: 'docTR', ocria: 'OCRia nano' };
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 export const pageRange = (p: number[]) => (p.length === 1 ? `page ${p[0]}` : `pages ${p[0]}–${p[p.length - 1]}`);
+/** Where a document is: its pages, or for a Word document (which has no fixed pages) just that it is one. */
+export const whereOf = (f: Form) => (f.readers.includes('docx-xml') ? 'Word document' : pageRange(f.pages));
 export const formTitle = (f: Form) => (f.discovered ? f.label || 'Untitled document' : f.template_id);
 export const sectionId = (doc: number, name: string) => `sec-${doc}-${name.replace(/\W/g, '_')}`;
 
 /** One honest sentence about how a document's values were obtained. */
 export function provenance(f: Form): string {
+    if (f.readers.includes('docx-xml')) return 'Read from the Word file’s own text, form controls and tables, so these values are exact copies of what the document holds: no OCR and no model.';
     if (f.readers.includes('text-layer')) return 'Read directly from the PDF’s own text and tables, so these values are exact copies. Tables were checked against the page: every number printed in them is present.';
     if (f.readers.length > 1) return 'Read by two models independently and compared. Values they agree on are quiet; anything else is marked Check.';
     if (f.readers.length === 1) return 'Read by one model only, so nothing was cross-checked. Treat every value as unverified.';
@@ -43,7 +46,12 @@ export interface Chip { label: string; tone: 'ok' | 'info' | 'warn' | 'hand' | '
 export function pageChips(p: Page): Chip[] {
     const r = p.reading;
     const out: Chip[] = [];
-    if (p.source === 'failed') out.push({ label: 'Failed', tone: 'warn' });
+    if (p.source === 'docx') {
+        out.push({ label: 'Word', tone: 'ok', title: 'Read from the Word file’s own text, exactly' });
+        const n = p.redline?.changes.length ?? 0, c = p.redline?.comments.length ?? 0;
+        if (n) out.push({ label: `${n} ${n === 1 ? 'change' : 'changes'}`, tone: 'info', title: 'Tracked changes in this section: see the Changes tab' });
+        if (c) out.push({ label: `${c} ${c === 1 ? 'comment' : 'comments'}`, tone: 'info', title: 'Comments in this section: see the Comments tab' });
+    } else if (p.source === 'failed') out.push({ label: 'Failed', tone: 'warn' });
     else if (p.source === 'text-layer') out.push({ label: 'Digital', tone: 'ok', title: 'Read directly from the PDF’s text, exactly' });
     else if (p.source === 'text-layer-unverified') out.push({ label: 'Scanner text', tone: 'muted', title: 'Only the scanner’s own text was available' });
     else if (r?.engine === 'vision') out.push({ label: r.escalated ? 'Vision (escalated)' : 'Vision', tone: 'info', title: r.models?.join(' and ') });

@@ -5,6 +5,8 @@ Turns any PDF (scanned or digital forms, fax packets, statements, applications) 
 - **pages.json**: one entry per page (text, source, fax stamp metadata, classification, bounding-box blocks, tables, the routing decision), plus the logical documents the pages group into.
 - **fields.json**: key–value output for each document that has a template (value, status, page, bounding box, alternative reading) plus a flat `values` object, the CPT table, and validation findings (required fields, formats, cross-document checks).
 
+Word documents (.docx) are read too, from their own XML and not from a picture of a page: see **Word documents and redlines** below.
+
 A review UI shows the source PDF next to the fields. Values both readers agree on are quiet; anything else goes in a review queue (`j`/`k` to move, `Enter` to confirm, or click the second reader's value).
 
 ## Install and run
@@ -168,6 +170,29 @@ Everything lives inside a workspace: its documents, results, answer keys and **i
 
 Uploading the same file twice reuses the first result (SHA-256), so you don't pay for the same OCR again.
 
+## Word documents and redlines
+
+Upload a `.docx` to any workspace, next to PDFs. It is read from the file's own XML: no OCR, no model, no cost, and the text is exact. The review screen is built for a contract that has been marked up:
+
+- **Document** (left): the text as a white sheet in three versions: *Redline* (insertions underlined, deletions struck through, moves blue, formatting changes dotted), *Final* (every change accepted) and *Original* (every change rejected). Tables keep merged cells and show added and deleted rows. List numbers (`3.2`, `(a)`, bullets) are worked out the way Word does, separately for the final and the original text.
+- **Changes**: every tracked change, one edit to a line (a deletion and the insertion that replaces it are one replacement, and an insertion Word wrote in pieces is one insertion). Filter by kind, person, section or words; `j` / `k` step through them and the document scrolls to each. Changes inside the table of contents are marked and left out by default: Word rewrites it, so they are not edits anyone made.
+- **Comments**: threads with their replies, who and when, whether Word has them resolved, and the exact words each is on (including text that has since been deleted).
+- **Outline**: the headings, with the insertions, deletions and comment threads under each.
+- **Compare**: this document against another in the workspace, word by word, with each side read as *final* or *original* (two reviewers' files are often branches of one base text, not one after the other). Changed dates, amounts and percentages are called out, moved text is reported as moved, and table rows are compared cell by cell.
+- **Details**: the reading check, the people and when they worked, plan tags such as `[std→]` (which versions of the plan a passage is for), bracketed placeholders still in the text, and the amounts, dates and contacts found.
+
+**The same three files a PDF gives.** `pages.json`, `structure.json` and `fields.json` are produced for a Word file in the same shapes, so whatever reads a PDF's output reads this. A Word file has no fixed pages (where a page ends depends on the printer and the fonts), so a "page" is a **section**: a heading and what is under it (`unit: "section"`, page 1 is whatever precedes the first heading, then one page per heading in order). Each section holds blocks in the app's vocabulary (heading, paragraph, list with its labels, table with columns and rows, figure) in the *final* text, with the redline on each block: characters inserted and deleted, the `original_text`, the ids of its changes and comments. Merged table cells, deleted rows and changed cells are recorded too. `fields.json` holds the form fields (below) plus one more "document" with the file's facts (properties, counts, reviewers, plan tags), **every table as rows of cells**, and the tracked changes, the comments and the pictures as tables of their own.
+
+**Forms in Word.** Every kind is read, exactly, from the file: content controls (text, drop-down, combo box, date picker with its ISO date, check box), legacy form fields (text input, check box, drop-down, including the `FORMTEXT` shorthand), check box glyphs typed as text (`☒ Yes ☐ No`), `Name: ____` lines, and a table cell that ends in a colon with its value beside it. Each is a field in the shape a PDF's fields have (value, type, options, section, status), so the Fields tab is the PDF's review screen: edit in place, filter, and **Save as a document type**. A field still showing its placeholder or blank line is `empty` and reported as not filled in. A document that is not a form is not turned into one: the looser "Label: value" rules apply only where the file has real controls, check boxes or lines to write on. When the document is of a known type (chosen at upload, or recognised from its title and opening text) its fields are matched to the template's by label (an unambiguous partial match is enough: "Name" for "Full name"), the template's tables are read from the document's tables, and the template's rules run (required fields, formats, date order). Whatever the template does not claim is kept as "Other fields in the document". Saving a reviewed form as a type means the next copy is recognised and read against it.
+
+**Pictures.** Every picture is listed (which paragraph, which section, its file, size and format). A vision model reads one when asked (a button, **Read all**, or the upload option "Read charts and pictures"): what it shows, a chart's series and values, the text printed on it: the same reading, correction and edit screens as a PDF's figures. A picture used in several places is read once and the reading is shared; icon-sized pictures (bullets, ticks, rules) are left out of "read all" but can be read by number; formats a model cannot be shown (EMF, WMF) are listed and marked unreadable. Readings appear in `structure.json` (as figure blocks), `pages.json` and the `images` table of `fields.json`. Nothing else about a Word file ever calls a model.
+
+Exports: `fields.json`, `structure.json`, `pages.json`, `changes.csv`, `comments.csv`, redline / final / original text, `document.json` (everything) and the uploaded file.
+
+**Accuracy.** Every extraction carries an audit and shows it as *Read completely* or *Reading incomplete*: each character in the file's text is either in the result or left out for a stated reason (the page numbers Word caches in page-number fields), and every tracked-change element is in the change log. A mismatch is an error finding, never hidden. Tracked changes of every kind are read: insertions, deletions, text inserted by one person and deleted by another, moves (paired), formatting and paragraph-property changes, inserted and deleted paragraph marks, table rows and cells. `mc:AlternateContent` is read once, not twice; text boxes, hyperlinks, fields, symbols, footnotes, headers and footers are read. The reading was cross-checked against Apple's own `.docx` parser (macOS `textutil`) on the sample redlines: the final text agrees except where that parser drops hyphens and the page numbers this one leaves out on purpose.
+
+API: `GET /api/workspaces/{id}/extractions/{eid}/document.json`, `changes.csv`, `comments.csv`, `text.txt?view=final|original|markup`, `source`, `compare/{other}?a_view=&b_view=`, `images/{n}`; `POST images/read` and `PATCH images` for pictures; `PATCH fields` and `POST forms/{n}/promote` work on a Word form as on a PDF. Actions that need pages (read again, read the rest, PDF figures) answer 409 for a Word file. Limits: `.doc` (old format), `.docm` and password-protected files are refused with a message saying how to convert them; a damaged or unsafe file (a DTD, a zip bomb) is failed with a reason.
+
 ## Reading engines and settings
 
 Scanned pages and handwriting can be read three ways, and each workspace chooses (**Reading engines** tab). Digital pages never cost anything: code reads them under every setting.
@@ -219,6 +244,9 @@ backend/app
     extraction/                      page text to values: form_extractor (templates), discover (no template), digital (code reads
                                      digital pages), kv, remainder, checkboxes, adjudicate (third look), normalize, labels
     documents/                       what a document is: classify, template_draft, suggest (recurring layouts), workspace_types
+    docx/                            Word files: ooxml (the package, safely), body (paragraphs, tables, every tracked change, form controls), numbering,
+                                     comments, views (final / original), forms (fields, templates), images (pictures, model reading), outputs
+                                     (pages / structure / fields .json), extract (one file -> result + audit), compare, reports
     quality/                         validation (per-document rules), cross (consistency across documents)
   templates/                         built-in document templates
 start.sh                           check, install and start the backend and the web app with reload (see Install and run)
@@ -226,7 +254,8 @@ docker-compose.yml, Dockerfile, .env.example   run everything with Docker Compos
 frontend/src
   theme.css                          every colour, shadow and the typeface: light and dark, defined once (see Theme)
   lib/theme.ts, components/ThemeToggle.tsx   the light / match system / dark choice, kept in the browser
-  pages/                             Documents, review, Document types, Reading engines, Settings, Landing
+  pages/                             Documents, review (ExtractionRoute picks the PDF review or the Word one: DocxPage), Document types, Reading engines, Settings, Landing
+  docx/                              the Word screens: Reader (the redlined sheet), Changes, Comments, Outline, Compare and Details panels, model.ts (versions, grouping)
   components/, review/               shared pieces; the review screen's field rows, tables and PDF pane
 ```
 

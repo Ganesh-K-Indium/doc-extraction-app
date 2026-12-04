@@ -3,7 +3,7 @@ import type { BBox, Cell, Form } from '../api';
 import { Menu } from '../components/Menu';
 import { FieldRow } from './FieldRow';
 import { FLAGGED, matches, scrollPaneTo, type Filter, type QItem, type Value } from './helpers';
-import { formTitle, pageRange, provenance, sectionId } from './text';
+import { formTitle, provenance, sectionId, whereOf } from './text';
 import { TableGrid } from './TableGrid';
 
 const FILTERS: [Filter, string][] = [['all', 'All'], ['check', 'To check'], ['blank', 'Blank'], ['edited', 'Edited']];
@@ -53,7 +53,7 @@ export function FieldsTab(p: Props) {
                             const n = p.toCheck.get(d.doc_index) ?? 0;
                             return (
                                 <button key={d.doc_index} role="tab" aria-selected={d.doc_index === f?.doc_index} className={d.doc_index === f?.doc_index ? 'rv-doc rv-doc--on' : 'rv-doc'}
-                                    title={`${d.remainder ? d.label : formTitle(d)}, ${pageRange(d.pages)}`} onClick={() => p.onOpenDoc(d)}>
+                                    title={`${d.remainder ? d.label : formTitle(d)}, ${whereOf(d)}`} onClick={() => p.onOpenDoc(d)}>
                                     <span className="rv-doc__name">{d.remainder ? d.label : formTitle(d)}</span>
                                     {n > 0 && <b className="rv-badge">{n}</b>}
                                 </button>);
@@ -62,7 +62,7 @@ export function FieldsTab(p: Props) {
                 : (
                     <label className="rv-docselect"><span className="sr-only">Document</span>
                         <select value={f?.doc_index} onChange={e => { const d = forms.find(x => x.doc_index === Number(e.target.value)); if (d) p.onOpenDoc(d); }}>
-                            {forms.map(d => <option key={d.doc_index} value={d.doc_index}>{d.remainder ? d.label : formTitle(d)} · {pageRange(d.pages)}{p.toCheck.get(d.doc_index) ? ` · ${p.toCheck.get(d.doc_index)} to check` : ''}</option>)}
+                            {forms.map(d => <option key={d.doc_index} value={d.doc_index}>{d.remainder ? d.label : formTitle(d)} · {whereOf(d)}{p.toCheck.get(d.doc_index) ? ` · ${p.toCheck.get(d.doc_index)} to check` : ''}</option>)}
                         </select>
                     </label>))}
             <div className="rv-filters">
@@ -93,7 +93,7 @@ export function FieldsTab(p: Props) {
             {toolbar}
             <div className="rv-docbar">
                 <span className="rv-docbar__meta">
-                    <span>{pageRange(f.pages)}</span>
+                    <span>{whereOf(f)}</span>
                     {!f.remainder && <button className="link" aria-expanded={why} onClick={() => setWhy(w => !w)}>How these were read</button>}
                     {f.discovered && !f.remainder && !p.savedAs && <span className="rv-docbar__tag" title="No template matched, so the fields were found on the page itself">No template</span>}
                     {p.savedAs && <span className="rv-docbar__ok">Saved as “{p.savedAs}”</span>}

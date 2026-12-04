@@ -88,7 +88,7 @@ export default function Landing() {
                 <section className="lp-hero" aria-label="Introduction">
                     <div className="lp-wrap lp-hero__in">
                         <h1>Read the whole packet. Check only what’s in doubt.</h1>
-                        <p className="lp-lede">Upload any PDF: a financial filing, a scanned form, a fax, a handwritten note. {APP_NAME} reads every page the cheapest reliable way, sorts the file into its documents, and flags only the values it could not prove.</p>
+                        <p className="lp-lede">Upload any PDF or Word file: a financial filing, a scanned form, a fax, a redlined contract. {APP_NAME} reads every page the cheapest reliable way, sorts the file into its documents, and flags only the values it could not prove.</p>
                         <div className="lp-cta">
                             <Link to="/app" className="btn btn--primary btn--lg">Open workspaces</Link>
                             <a href="#output" className="btn btn--lg">See the output</a>
@@ -115,7 +115,7 @@ export default function Landing() {
                         <h2>Any document, read the right way</h2>
                         <p className="lp-sub">No template to write first. You never pay model prices for text the PDF already holds.</p>
                         <div className="lp-points lp-points--cols lp-points--quad">
-                            <div><h3>Digital PDFs: read by code</h3><p>Real text and table cells are copied exactly, and every number in a table is checked against the page. No model calls, unless a form-like page cannot be proven complete.</p></div>
+                            <div><h3>Digital PDFs and Word files: read by code</h3><p>Real text and table cells are copied exactly, and every number in a table is checked against the page. No model calls, unless a form-like page cannot be proven complete. A Word file also keeps its tracked changes and comments, and two drafts can be compared.</p></div>
                             <div><h3>Scans and handwriting: local first, models when needed</h3><p>Clean pages stay local and free. Doubtful lines or pages go to two vision models that read independently and are compared; what is still in doubt goes to the review queue.</p></div>
                             <div><h3>Anything else: structured, then remembered</h3><p>Every page comes out as headings, paragraphs, label and value groups, tables and lists, with dates, amounts and contacts found. Fields get stable names ("Invoice No." and "Inv #" are one key). A layout that keeps recurring can be saved as a document type in one click.</p></div>
                             <div><h3>Charts, diagrams and drawings: found free, read when you ask</h3><p>Figures are found on every page at no cost, with their captions and printed labels. Reading one is a single model call on a small crop, when you click it, or for every figure as the file is read if you tick the box at upload: a chart comes back as axes and values, a diagram as parts and connections. A legend printed once for several charts is matched to each by colour, so every series gets its name, and an axis scale is never passed off as a printed value. A value worked out from the picture is marked as an estimate. If one is off, type the right value over it: no model call, and it is marked as manually corrected.</p></div>
@@ -167,7 +167,7 @@ export default function Landing() {
 
                 <section id="how" className="lp-sec">
                     <div className="lp-wrap">
-                        <h2>From any PDF to checked values</h2>
+                        <h2>From any PDF or Word file to checked values</h2>
                         <ol className="lp-steps">{STEPS.map((s, i) => (
                             <li key={s.t}><span className="lp-steps__n">{i + 1}</span><h3>{s.t}</h3><p>{s.d}</p><small>{s.note}</small></li>))}
                         </ol>

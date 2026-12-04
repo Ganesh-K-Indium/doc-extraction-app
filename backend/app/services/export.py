@@ -1,9 +1,13 @@
 """Shape the stored result into the downloadable JSON files."""
 from typing import Any, Dict
 
+from app.services.docx import outputs as docx_outputs
+
 
 def pages_json(ex) -> Dict[str, Any]:
     r = ex.result or {}
+    if getattr(ex, "kind", None) == "docx":                       # a Word file: one "page" per section (see services/docx/outputs.py)
+        return docx_outputs.pages_json(ex.id, ex.filename, r) if r else {"extraction_id": ex.id, "filename": ex.filename, "page_count": 0, "documents": [], "pages": []}
     pages = r.get("pages", [])         # each page: how it was read, its text and lines, and its structure (blocks, entities)
     return {"extraction_id": ex.id, "filename": ex.filename, "page_count": len(pages),
             "reading": r.get("reading"), "documents": r.get("documents", []), "pages": pages}
@@ -14,6 +18,8 @@ def structure_json(ex) -> Dict[str, Any]:
     dates, amounts and so on found in them. Built from layout alone, so it exists for every document whether or not a
     template matched it. This is the content-only view of what pages.json holds page by page, grouped by document."""
     r = ex.result or {}
+    if getattr(ex, "kind", None) == "docx":
+        return docx_outputs.structure_json(ex.id, ex.filename, r) if r else {"extraction_id": ex.id, "filename": ex.filename, "documents": []}
     by_page = {p["page"]: p for p in r.get("pages", [])}
     docs = []
     for d in r.get("documents", []):
@@ -47,6 +53,14 @@ def apply_corrections(form: Dict[str, Any], corrections: Dict[str, Any]) -> Dict
     tables = {t: [{col: corrected(cell, f"{di}:{t}[{ri}].{col}") for col, cell in row.items()} for ri, row in enumerate(rows)]
               for t, rows in form["tables"].items()}
     return {**form, "fields": fields, "tables": tables}
+
+
+def needs_review(result: Dict[str, Any], corrections: Dict[str, Any] | None = None) -> int:
+    """What still waits for a person: flagged values, and for a Word document also the comment threads still open in it."""
+    n = review_count(result, corrections or {})
+    if result.get("kind") == "docx":
+        n += ((result.get("stats") or {}).get("comments") or {}).get("open", 0)
+    return n
 
 
 def review_count(result: Dict[str, Any], corrections: Dict[str, Any]) -> int:
@@ -86,6 +100,12 @@ def fields_json(ex, templates: Dict[str, Dict[str, Any]] | None = None) -> Dict[
         if templates and not f.get("discovered") and f.get("doc_type") in templates:
             f = _enrich(f, templates[f["doc_type"]])
         forms.append({**f, "values": _flat(f)})
+    if getattr(ex, "kind", None) == "docx" and r:
+        # beside the form fields (which can be corrected like a PDF's): the document's facts, every table, the tracked changes, the comments and the images, as one more document
+        extra = docx_outputs.fields_json(ex.id, ex.filename, r)["forms"][0]
+        extra.update({"doc_index": 1 + max([f["doc_index"] for f in forms], default=-1), "label": "Document facts, tables and logs", "extras": True, "remainder": True,
+                      "remainder_of": forms[0]["doc_index"] if forms else 0})
+        forms.append(extra)
     return {"extraction_id": ex.id, "filename": ex.filename, "forms": forms,
             "other_documents": r.get("other_documents", []), "validation": r.get("validation", []),
             "rest_checked": r.get("rest_checked", []),
@@ -101,3 +121,13 @@ def truth_json(ex) -> Dict[str, Any]:
                     "fields": {k: c.get("value") for k, c in f["fields"].items()},
                     "tables": {t: [{col: cell.get("value") for col, cell in row.items()} for row in rows] for t, rows in f["tables"].items()}})
     return {"note": f"Answer key from {ex.filename}; verify before trusting.", "documents": out}
+
+
+def docx_overview(ex) -> Dict[str, Any]:
+    """A Word document without its body: what the review screen needs to open (people, sections, tables, facts, audit); the body, change
+    log and comments are fetched in full from document.json."""
+    r = ex.result or {}
+    return {"document": r.get("document"), "stats": r.get("stats"), "audit": r.get("audit"), "validation": r.get("validation", []),
+            "people": r.get("people", []), "sections": r.get("sections", []), "tables": r.get("tables", []), "variant_tags": r.get("variant_tags", []),
+            "placeholders": r.get("placeholders", [])[:300], "entities": r.get("entities", []), "headers": r.get("headers", []),
+            "notes": [{k: v for k, v in n.items() if k != "blocks"} for n in r.get("notes", [])]}

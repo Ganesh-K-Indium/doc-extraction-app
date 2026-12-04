@@ -58,6 +58,7 @@ const PAIRS = [
     ['--accent', '--canvas', 4.5], ['--accent', '--surface', 4.5], ['--accent', '--raised', 4.5], ['--on-accent', '--accent', 4.5],
     ['--ok', '--ok-bg', 4.5], ['--ok', '--surface', 4.5], ['--flag', '--flag-bg', 4.5], ['--flag', '--surface', 4.5], ['--on-flag', '--flag', 4.5],
     ['--warn', '--warn-bg', 4.5], ['--warn', '--surface', 4.5], ['--text', '--ok-bg', 7], ['--text', '--flag-bg', 7],
+    ['--page-ink', '--page', 7], ['--rl-ins', '--page', 4.5], ['--rl-del', '--page', 4.5], ['--rl-move', '--page', 4.5], ['--rl-fmt', '--page', 4.5],
 ];
 for (const [name, t] of [['Light', light], ['Dark', dark]]) {
     console.log(name + ' contrast');

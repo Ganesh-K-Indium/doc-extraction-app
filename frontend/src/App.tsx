@@ -4,7 +4,7 @@ import Shell from './components/Shell';
 import WorkspaceLayout from './components/WorkspaceLayout';
 import WorkspacesPage from './pages/WorkspacesPage';
 import ListPage from './pages/ListPage';
-import ExtractionPage from './pages/ExtractionPage';
+import ExtractionRoute from './pages/ExtractionRoute';
 import TypesPage from './pages/TypesPage';
 import ReadingPage from './pages/ReadingPage';
 import SettingsPage from './pages/SettingsPage';
@@ -18,7 +18,7 @@ export default function App() {
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="w/:wid" element={<WorkspaceLayout />}>
                     <Route index element={<ListPage />} />
-                    <Route path="e/:id" element={<ExtractionPage />} />
+                    <Route path="e/:id" element={<ExtractionRoute />} />
                     <Route path="types" element={<TypesPage />} />
                     <Route path="reading" element={<ReadingPage />} />
                 </Route>

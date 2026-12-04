@@ -75,6 +75,8 @@ class Extraction(Base):
     sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     # per-upload reading choice: {"strategy": ..., "force_vision": [page numbers]} (empty = the workspace's settings)
     reading: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    # what the file is: "pdf" (pages, OCR, fields) or "docx" (a Word document read from its XML, with its tracked changes and comments)
+    kind: Mapped[str] = mapped_column(String(8), default="pdf")
     # reviewer edits: "{doc_index}:{field key}" -> value
     corrections: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
 
@@ -107,6 +109,8 @@ def _add_missing_columns() -> None:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_extractions_workspace_id ON extractions (workspace_id)"))
         if "reading" not in have:
             conn.execute(text("ALTER TABLE extractions ADD COLUMN reading JSON"))
+        if "kind" not in have:
+            conn.execute(text("ALTER TABLE extractions ADD COLUMN kind VARCHAR(8) DEFAULT 'pdf'"))
         if "sha256" not in have:
             conn.execute(text("ALTER TABLE extractions ADD COLUMN sha256 VARCHAR(64)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_extractions_sha256 ON extractions (sha256)"))

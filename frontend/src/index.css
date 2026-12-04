@@ -540,3 +540,8 @@ button.rv-stat:not(:disabled) { cursor: pointer; } button.rv-stat:not(:disabled)
 .rv-head__next a:hover { text-decoration: underline; }
 .finding__rule { margin-right: 8px; padding: 1px 6px; border-radius: 4px; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; background: var(--well); color: var(--text-2); }
 .rs-tablewrap__note { margin: 6px 0 0; font-size: 0.75rem; color: var(--text-2); }
+
+/* an icon or logo that was not read: one line, picture at text size */
+.rs-figure--icon { display: flex; align-items: center; gap: 8px; padding: 4px 8px; margin: 4px 0; cursor: pointer; border: 1px solid var(--line); border-radius: var(--r); background: var(--page); }
+.rs-figure--icon figcaption { font-size: 12px; color: var(--text-2); }
+.rs-figure__icon { height: 20px; width: auto; max-width: 28px; object-fit: contain; flex: none; } .rs-figure__icon--wait { width: 20px; background: var(--well); border-radius: 3px; }

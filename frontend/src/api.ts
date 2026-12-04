@@ -11,6 +11,8 @@ export type BBox = [number, number, number, number]; // PDF points, top-left ori
 export type Status = 'agreed' | 'review' | 'single' | 'empty' | 'corrected' | 'undetermined';
 
 export interface Summary {
+    /** "pdf" (pages, OCR, fields) or "docx" (a Word document read from its own text, with its changes and comments). Absent on older results: a PDF. */
+    kind?: 'pdf' | 'docx';
     id: string; filename: string; status: 'queued' | 'processing' | 'done' | 'failed'; stage: string | null;
     progress: { done: number; total: number }; error: string | null; created_at: string; template_choice?: string; read_rest?: boolean;
     stats: Stats | null;
@@ -38,21 +40,30 @@ export interface Stats {
     /** Figures (charts, diagrams, drawings, pictures) found by code, and how many a model has read since. */
     figures?: number; figures_read?: number;
     usage?: { calls: number; tokens: number; by_stage: Record<string, number> };
+    /** Word documents only. */
+    revisions?: DocxRevisionStats; comments?: DocxCommentStats; paragraphs?: number; tables?: number; sections?: number; words_final?: number; words_original?: number;
+    authors?: number; placeholders?: number; variant_tags?: number; audit_ok?: boolean;
+    /** Word documents: form fields found, how many are still blank, pictures listed. */
+    form_fields?: number; unfilled_fields?: number; images?: number; images_read?: number;
 }
+export interface DocxRevisionStats { in_contents: number; insertions: number; deletions: number; moves: number; format: number; paragraph_marks: number; rows: number; cells: number; other: number; total: number }
+export interface DocxCommentStats { total: number; threads: number; open: number; resolved: number }
 export interface Line { text: string; status: 'agreed' | 'review'; alternatives: string[]; reason: string | null }
 export interface Page {
     page: number; size?: { width: number; height: number } | null; structure?: { layout: boolean; blocks: Block[]; entities: Entity[]; page_number?: string; running?: Running[] }; source: string; verified: boolean; scanned: boolean; handwritten?: boolean; has_text_layer?: boolean; error?: string; text: string; lines: Line[];
     route?: Route; reading?: PageReading; page_meta: Record<string, string | number>; classification: { type: string; label: string; confidence: number };
+    /** Word documents: a "page" is a section; what was inserted, deleted and commented in it. */
+    section?: number | null; title?: string; redline?: { inserted_chars: number; deleted_chars: number; changes: number[]; comments: string[] };
 }
 /** One piece of a page, in reading order. `bbox` is a fraction of the page (x0, y0, x1, y1); absent when the page had no layout. */
 export type Block =
-    | { type: 'heading'; level: number; text: string; bbox?: BBox }
-    | { type: 'paragraph'; text: string; bbox?: BBox }
+    | { type: 'heading'; level: number; text: string; bbox?: BBox; at?: string }
+    | { type: 'paragraph'; text: string; bbox?: BBox; at?: string }
     | { type: 'key_value'; items: { label: string; value: string | null; bbox?: BBox }[]; bbox?: BBox }
-    | { type: 'table'; columns: string[]; header: boolean; rows: string[][]; bbox?: BBox; method?: string }
-    | { type: 'list'; ordered: boolean; items: string[]; bbox?: BBox }
+    | { type: 'table'; columns: string[]; header: boolean; rows: string[][]; bbox?: BBox; method?: string; at?: string }
+    | { type: 'list'; ordered: boolean; items: string[]; bbox?: BBox; at?: string; items_at?: string[] }
     | { type: 'checkboxes'; items: { label: string; checked: boolean; group?: string | null }[]; bbox?: BBox }
-    | { type: 'figure'; index: number; source?: string | null; caption: string | null; labels: string[]; kind: string | null; reading: FigureReading | null; decorative?: boolean; bbox?: BBox };
+    | { type: 'figure'; index: number; source?: string | null; caption: string | null; labels: string[]; kind: string | null; reading: FigureReading | null; decorative?: boolean; bbox?: BBox; at?: string };
 /** What a model read off a figure. A chart value with `estimated` was worked out from the picture; one without was printed on it. */
 export interface FigureReading {
     kind: string; title: string | null; summary: string | null; model?: string; limits: string | null; text: string[];
@@ -79,6 +90,8 @@ export interface Cell {
     /** Set when a third reading settled a disagreement between the two readers. */
     settled_by?: string;
     type?: string; options?: string[];
+    /** Word documents: the paragraph or table the value came from, and what kind of control or text it was read from. */
+    block?: string | null; control?: { kind: string; name: string | null; locked: boolean; source: string; placeholder?: string };
 }
 export interface Form {
     doc_index: number; doc_type: string; template_id: string; pages: number[]; readers: string[];
@@ -87,7 +100,72 @@ export interface Form {
     remainder?: boolean; remainder_of?: number;
 }
 export interface Finding { rule: string; severity: 'error' | 'warn' | 'info'; detail: string; field?: string; doc_index?: number }
+// ---- Word documents ---------------------------------------------------------------------------------------------------------------
+export type RevKind = 'ins' | 'del' | 'move_from' | 'move_to' | 'fmt' | 'para_fmt' | 'para_ins' | 'para_del' | 'row_ins' | 'row_del' | 'cell_ins' | 'cell_del' | 'cell_merge'
+    | 'table_fmt' | 'row_fmt' | 'cell_fmt' | 'other';
+/** One tracked change, as Word's reviewing pane lists it. `date` is UTC when `date_is_utc`; otherwise it is the time Word wrote down, unconverted. */
+export interface DocxChange {
+    id: number; kind: RevKind; author: string; date: string | null; date_is_utc: boolean; rev: string | null; text: string; block: string | null; part: string;
+    section: number | null; in_contents: boolean; move?: string | null; pair?: number[]; in_ins?: number;
+    /** The change this one carries on, when it begins exactly where that one ends: one edit that Word wrote in pieces. */
+    joins?: number;
+}
+/** A stretch of a paragraph: `same` in both versions, `ins` in the final only, `del` in the original only, `insdel` in neither. */
+export interface DocxSegment { t: string; k: 'same' | 'ins' | 'del' | 'insdel'; c?: number; f?: number; h?: 1 }
+export interface DocxPara {
+    id: string; type: 'p'; style: string | null; style_name?: string | null; level?: number; level_original?: number; label?: string | null; label_original?: string | null;
+    segments: DocxSegment[]; mark: null | 'ins' | 'del' | 'insdel'; toc: boolean; changes: number[]; comments: string[];
+    images: { name: string | null; alt: string | null; file: string | null; index?: number }[]; textboxes: DocxBlock[][]; section: number | null; text?: string; original_text?: string;
+}
+export interface DocxCell { col: number; colspan: number; rowspan: number; vmerge: null | 'restart' | 'continue'; status: null | 'ins' | 'del' | 'insdel'; changes: number[]; blocks: DocxBlock[] }
+export interface DocxRow { status: null | 'ins' | 'del' | 'insdel'; changes: number[]; cells: DocxCell[]; header: boolean }
+export interface DocxTable { id: string; type: 'table'; rows: DocxRow[]; changes: number[]; grid?: number; section: number | null }
+export type DocxBlock = DocxPara | DocxTable;
+export interface DocxComment {
+    id: string; author: string; initials: string | null; date: string | null; date_is_utc: boolean; text: string; parent: string | null; thread: string; replies: string[]; done: boolean;
+    block: string | null; end_block: string | null; point: boolean; section: number | null; anchor: { text: string; truncated: boolean; on_deleted_text: boolean };
+}
+export interface DocxSection {
+    id: number; level: number; title: string; title_original: string | null; label: string | null; block: string; status: null | 'deleted' | 'inserted' | 'modified'; path: string[];
+    counts: { ins: number; del: number; move: number; fmt: number; other: number; comments: number; open_comments: number };
+}
+export interface DocxPerson { name: string; changes: Record<string, number>; comments: number; first: string | null; last: string | null }
+export interface DocxAudit {
+    ok: boolean; chars_in_xml: number; chars_emitted: number; chars_dropped: Record<string, number>; chars_in_fallback_copies: number; chars_unaccounted: number;
+    change_elements: number; change_elements_missing: number; change_log_entries: number; comments_in_file: number; comment_anchors_in_text: number; comments_without_a_place: number; symbols_unmapped: number;
+}
+/** What the Word document screen needs to open; the body, change log and comments come from document.json. */
+export interface DocxOverview {
+    document: { title: string | null; subject: string | null; creator: string | null; last_modified_by: string | null; created: string | null; modified: string | null; revision: string | null; application: string | null; pages: number | null; words: number | null };
+    stats: Stats; audit: DocxAudit; validation: Finding[]; people: DocxPerson[]; sections: DocxSection[];
+    tables: { id: string; rows: number; columns: number; header: string[]; changed_rows: number; inserted_rows: number; deleted_rows: number }[];
+    variant_tags: { tag: string; count: number; block: string }[]; placeholders: { text: string; count: number; block: string }[];
+    entities: { type: string; value: string; count: number; block: string }[]; headers: { kind: string; text: string }[]; notes: { kind: string; id: string; text: string }[];
+}
+/** A picture in a Word document. `small` pictures (icons) are left out of "read all"; `uses` is how many places show the same picture. */
+export interface DocxImage {
+    index: number; block: string; section: number | null; name: string | null; alt: string | null; file: string; part: string; sha256: string; bytes: number;
+    width: number | null; height: number | null; format: string; readable: boolean; small: boolean; uses: number; reading: FigureReading | null;
+}
+export interface DocxResult extends DocxOverview {
+    filename: string; blocks: DocxBlock[]; changes: DocxChange[]; comments: DocxComment[]; images: DocxImage[];
+}
+export type CompareStatus = 'added' | 'removed' | 'modified' | 'moved_in' | 'moved_out';
+export interface CompareSide { kind: 'p' | 'row'; id: string; text: string; label: string | null; section: number | null; path: string[]; table?: string; cells?: string[] }
+export interface CompareChange {
+    n: number; status: CompareStatus; a: CompareSide | null; b: CompareSide | null; path: string[]; section: number | null;
+    words?: { k: 'same' | 'ins' | 'del'; t: string }[]; values?: { removed: { type: string; value: string }[]; added: { type: string; value: string }[] };
+    cells?: { a: string; b: string; changed: boolean; words: { k: 'same' | 'ins' | 'del'; t: string }[] | null }[]; label?: { a: string | null; b: string | null };
+    moved_to?: number; moved_from?: number;
+}
+export interface CompareResult {
+    a: { id: string; filename: string }; b: { id: string; filename: string }; a_view: string; b_view: string; unchanged: number; total: number; value_changes: number;
+    counts: Record<CompareStatus, number>; sections: { title: string; added: number; removed: number; modified: number; moved: number }[]; changes: CompareChange[];
+}
+
 export interface Detail extends Summary {
+    /** Word documents: the overview. A PDF has pages, fields and structure instead. */
+    docx?: DocxOverview;
     pages?: { documents: Doc[]; pages: Page[] };
     structure?: Structure;
     fields?: { forms: Form[]; validation: Finding[]; rest_checked?: number[]; other_documents: { doc_index: number; doc_type: string; pages: number[]; canonical: Record<string, string> }[] };
@@ -218,6 +296,36 @@ export const api = {
     editFigure: (wid: string, id: string, body: { page: number; index: number; field: string; value?: string; remove?: boolean }) =>
         send<{ ok: boolean }>(`${ws(wid)}/extractions/${id}/figures`, json('PATCH', body)),
     readRest: (wid: string, id: string, docIndex: number) => send<{ added: boolean; doc_index: number | null; items: number }>(`${ws(wid)}/extractions/${id}/documents/${docIndex}/rest`, { method: 'POST' }),
+    /** What the file is and where it stands, without its content (enough to choose between the PDF and the Word document screen). */
+    summary: (wid: string, id: string) => send<Summary>(`${ws(wid)}/extractions/${id}/summary`),
+    /** Word documents. */
+    docx: {
+        document: (wid: string, id: string) => send<DocxResult>(`${ws(wid)}/extractions/${id}/document.json`),
+        /** The document cut into sections, one "page" each (pages.json): the same screen a PDF's pages use. */
+        pages: (wid: string, id: string) => send<NonNullable<Detail['pages']>>(`${ws(wid)}/extractions/${id}/pages.json`),
+        /** A picture of the document as an object URL (fetched so the API key header is sent). The caller revokes it. */
+        image: async (wid: string, id: string, index: number): Promise<string> => {
+            const res = await fetch(`${ws(wid)}/extractions/${id}/images/${index}`, { headers: authHeaders() });
+            if (!res.ok) throw new Error(`Image failed (${res.status})`);
+            return URL.createObjectURL(await res.blob());
+        },
+        /** Read pictures with a vision model: one (by number) or every one that is not an icon and not yet read. */
+        readImages: (wid: string, id: string, body: { index?: number; all?: boolean; force?: boolean }) =>
+            send<{ read: number; failed: number; skipped: number; tokens: number; images: { index: number; kind: string }[] }>(`${ws(wid)}/extractions/${id}/images/read`, json('POST', body)),
+        editImage: (wid: string, id: string, body: { index: number; field: string; value?: string; remove?: boolean }) => send<{ ok: boolean }>(`${ws(wid)}/extractions/${id}/images`, json('PATCH', body)),
+        structure: (wid: string, id: string) => send<unknown>(`${ws(wid)}/extractions/${id}/structure.json`),
+        compare: (wid: string, id: string, other: string, aView: 'final' | 'original', bView: 'final' | 'original') =>
+            send<CompareResult>(`${ws(wid)}/extractions/${id}/compare/${other}?a_view=${aView}&b_view=${bView}`),
+        /** Save a download (fetch + blob so the API key header is sent). `name` is the file's own name; the download is named from it. */
+        save: async (wid: string, id: string, path: string, name: string, suffix: string) => {
+            const res = await fetch(`${ws(wid)}/extractions/${id}/${path}`, { headers: authHeaders() });
+            if (!res.ok) throw new Error(`Download failed (${res.status})`);
+            const url = URL.createObjectURL(await res.blob());
+            const a = document.createElement('a');
+            a.href = url; a.download = `${name.replace(/\.(docx|pdf)$/i, '')}.${suffix}`; a.click();
+            URL.revokeObjectURL(url);
+        },
+    },
     pdfUrl: (wid: string, id: string) => `${ws(wid)}/extractions/${id}/pdf`,
     /** Download a JSON file (fetch + blob so the API key header is sent). */
     download: async (wid: string, id: string, kind: 'pages' | 'fields' | 'structure' | 'truth', name: string) => {
@@ -225,7 +333,7 @@ export const api = {
         if (!res.ok) throw new Error(`Download failed (${res.status})`);
         const url = URL.createObjectURL(await res.blob());
         const a = document.createElement('a');
-        a.href = url; a.download = `${name.replace(/\.pdf$/i, '')}.${kind}.json`; a.click();
+        a.href = url; a.download = `${name.replace(/\.(pdf|docx)$/i, '')}.${kind}.json`; a.click();
         URL.revokeObjectURL(url);
     },
 };

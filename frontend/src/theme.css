@@ -56,6 +56,13 @@
   --hl-ring-0: rgb(190 140 0 / 0);
   --select: rgb(31 86 168 / .25);           /* selected text on the page */
 
+  /* a Word document read as text: it is a white sheet in both themes, so its ink and the marks of a redline are fixed, not themed */
+  --page-ink: #1c2733;
+  --rl-ins: #0b6e5e;         /* inserted text: underlined */
+  --rl-del: #b3134f;         /* deleted text: struck through */
+  --rl-move: #1f56a8;        /* moved text */
+  --rl-fmt: #8a5a00;         /* formatting changed */
+
   /* elevation: faint and wide; the hairline does most of the work */
   --shadow-1: 0 1px 2px rgb(20 30 40 / .06);
   --shadow-menu: 0 1px 2px rgb(20 30 40 / .05), 0 12px 28px -12px rgb(20 30 40 / .07);
