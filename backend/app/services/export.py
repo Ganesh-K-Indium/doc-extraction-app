@@ -100,12 +100,6 @@ def fields_json(ex, templates: Dict[str, Dict[str, Any]] | None = None) -> Dict[
         if templates and not f.get("discovered") and f.get("doc_type") in templates:
             f = _enrich(f, templates[f["doc_type"]])
         forms.append({**f, "values": _flat(f)})
-    if getattr(ex, "kind", None) == "docx" and r:
-        # beside the form fields (which can be corrected like a PDF's): the document's facts, every table, the tracked changes, the comments and the images, as one more document
-        extra = docx_outputs.fields_json(ex.id, ex.filename, r)["forms"][0]
-        extra.update({"doc_index": 1 + max([f["doc_index"] for f in forms], default=-1), "label": "Document facts, tables and logs", "extras": True, "remainder": True,
-                      "remainder_of": forms[0]["doc_index"] if forms else 0})
-        forms.append(extra)
     return {"extraction_id": ex.id, "filename": ex.filename, "forms": forms,
             "other_documents": r.get("other_documents", []), "validation": r.get("validation", []),
             "rest_checked": r.get("rest_checked", []),

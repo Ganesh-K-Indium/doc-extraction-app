@@ -17,6 +17,7 @@ export function stateOf(c: Cell): { key: 'done' | 'quiet' | 'flag'; text: string
         case 'agreed':
             if (c.settled_by) return { key: 'done', text: 'Settled by a third reading' };
             if (c.method === 'text-layer') return { key: 'done', text: 'Read from the PDF text' };
+            if (c.method?.startsWith('docx')) return { key: 'done', text: 'Read from the Word file' };
             return { key: 'done', text: c.method ? 'Read from checkbox' : 'Both readers agree' };
         case 'single': return { key: 'quiet', text: 'One reader' };
         case 'empty': return { key: 'quiet', text: 'Blank' };

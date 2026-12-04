@@ -24,6 +24,8 @@ from app.services.common import boxes, keys as fieldkeys
 
 BLANK = re.compile(r"^[\s_.—–-]*$")
 FILL_LINE = re.compile(r"^\s*[_.—–-]{3,}\s*$")            # "Name: ________": a line left to write on (an empty cell is not one)
+FILL_RUN = re.compile(r"([A-Z#][^:|_\n]{0,48}?)\s*:\s*_{3,}")         # "Received by: ____": a label and the line left to write on (a paragraph can hold several)
+MAX_LONE_VALUE = 40                                                    # a "Label: value" line standing alone is a field only when its value is this short and not a sentence
 MIN_EVIDENCE = 2                                                       # a document is a form when it has this many controls, check boxes or fill-in lines
 LABEL_CHARS = 60
 MAX_PAIR_VALUE = 80
@@ -37,6 +39,12 @@ def _raw(p: Dict[str, Any]) -> str:
 
 def _canon(s: Optional[str]) -> str:
     return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def _is_prose(value: str) -> bool:
+    """A value that is a clause rather than an answer: it starts in lower case and runs to several words ("the amount you pay before the plan pays")."""
+    v = value.strip()
+    return bool(v) and v[0].islower() and len(v.split()) >= 4
 
 
 def _clean_label(text: str) -> str:
@@ -170,10 +178,18 @@ def extract(result: Dict[str, Any]) -> Dict[str, Any]:
         if not boxes.GLYPH.search(text):
             continue
         sid, title = sec_of(p["id"])
-        for it in boxes.box_items(text):
-            group = it.get("group")
+        found = boxes.box_items(text)
+        group = found[0].get("group") if found else None
+        if group and len(found) >= 2:
+            # "Plan: ☐ Bronze ☐ Silver ☒ Gold" is ONE question with its options: one field, the chosen option as its value
+            chosen = [i["label"] for i in found if i["checked"]]
+            cell = _cell(chosen if len(chosen) > 1 else (chosen[0] if chosen else None), page_of(sid), group, "multi_enum" if len(chosen) > 1 else "enum", title, "text-glyph", p["id"],
+                         options=[i["label"] for i in found])
+            items.append({"label": group, "cell": cell, "section": sid})
+            continue
+        for it in found:
             cell = _cell(bool(it["checked"]), page_of(sid), it["label"], "checkbox", title, "text-glyph", p["id"])
-            items.append({"label": it["label"], "cell": cell, "group": group, "section": sid})
+            items.append({"label": it["label"], "cell": cell, "group": it.get("group"), "section": sid})
 
     # 3. a label cell with its value in the cell beside it
     for t in tables.values():
@@ -198,13 +214,17 @@ def extract(result: Dict[str, Any]) -> Dict[str, Any]:
 
     # 4. "Label: value" lines: a run of two or more, or one that is a blank to fill in
     run: List[Tuple[Dict[str, Any], str, str]] = []
+    pair_blocks: Set[str] = set()
 
     def flush() -> None:
         if not run:
             return
         for p, label, value in run:
             blank = BLANK.match(value) is not None
-            if len(run) >= 2 or blank:
+            if _is_prose(value):
+                continue                                                # "Deductible: the amount you pay before..." defines a term, it does not hold an answer
+            if len(run) >= 2 or blank or (len(value) <= MAX_LONE_VALUE and len(value.split()) <= 5):
+                pair_blocks.add(p["id"])
                 sid, title = sec_of(p["id"])
                 items.append({"label": label, "cell": _cell(None if blank else value, page_of(sid), label, "text", title, "label-pair", p["id"], fill_line=True if FILL_LINE.match(value) else None), "section": sid})
         run.clear()
@@ -216,12 +236,23 @@ def extract(result: Dict[str, Any]) -> Dict[str, Any]:
         text = views.text_of(b, views.FINAL).strip()
         if not text:
             continue                                                    # a blank line between two lines of a form does not end the run
-        pair = boxes.label_value(text) if "\n" not in text and not b.get("toc") and not b.get("level") and b["id"] not in control_blocks else None
+        pair = boxes.label_value(text) if "\n" not in text and not b.get("toc") and not b.get("level") and b["id"] not in control_blocks and not boxes.GLYPH.search(text) and len(FILL_RUN.findall(text)) < 2 else None   # a line of check boxes is read as check boxes (2), not also as text
         if pair and (len(pair[1]) <= MAX_PAIR_VALUE or BLANK.match(pair[1])) and not re.search(r"[.!?]\s+[A-Z]", pair[1]):
             run.append((b, _clean_label(pair[0]), pair[1].strip()))
         else:
             flush()
     flush()
+
+    # 5. lines to write on that step 4 did not take: several on one line ("Received by: ____   Entered by: ____"), or one next to a control ("Signature: ____   Date: [picker]")
+    for p in ix.par.values():
+        if p.get("toc") or p["id"] in pair_blocks:
+            continue
+        text = views.text_of(p, views.FINAL)
+        for m in FILL_RUN.finditer(text):
+            label = _clean_label(m.group(1))
+            if label:
+                sid, title = sec_of(p["id"])
+                items.append({"label": label, "cell": _cell(None, page_of(sid), label, "text", title, "label-pair", p["id"], fill_line=True), "section": sid})
 
     # A contract is full of "Term: definition" lines and label cells whose neighbour is another column. Those are fields only in a document that is a form:
     # one with real controls, check boxes or lines to write on. Elsewhere only controls are kept.

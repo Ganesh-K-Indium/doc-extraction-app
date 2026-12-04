@@ -28,7 +28,7 @@ from app.services.common.entities import ENTITIES as ENTITY_PATTERNS
 Progress = Callable[[str, int, int], None]
 
 # Bump when the extractor's output changes: a file already read by an older version is read again, not served from the cache.
-VERSION = "2026.12-docx-v4"
+VERSION = "2026.12-docx-v5"
 
 _PLACEHOLDER = re.compile(r"\[[^\[\]\n]{1,160}\]")
 # "[std & n-hdhp→]", "[ngf; gf (hcr; buyup) →]": a tag that says which versions of the plan the text after it applies to

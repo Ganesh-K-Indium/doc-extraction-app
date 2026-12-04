@@ -90,8 +90,9 @@ def test_check_box_glyphs_in_text_are_fields(tmp_path):
     body = para(run("Smoker: ☒ Yes ☐ No")) + para(run("☐ Employee ☒ Spouse ☐ Child"))
     f = fields(read(tmp_path, body))
     by = {c["label"]: c["value"] for c in f.values()}
-    assert by == {"Yes": True, "No": False, "Employee": False, "Spouse": True, "Child": False}
-    assert all(c["method"] == "text-glyph" and c["type"] == "checkbox" for c in f.values())
+    assert by == {"Smoker": "Yes", "Employee": False, "Spouse": True, "Child": False}              # a question with its options is one choice; boxes with no question stay boxes
+    assert f["smoker"]["type"] == "enum" and f["smoker"]["options"] == ["Yes", "No"] and f["spouse"]["type"] == "checkbox"
+    assert all(c["method"] == "text-glyph" for c in f.values())
 
 
 # ---- label cells and fill-in lines, and when a document is not a form -------------------------------------------------------------------
@@ -170,7 +171,7 @@ def test_forms_are_exported_like_a_pdfs_and_can_be_corrected(tmp_path):
     out = export.fields_json(ex)
     form = out["forms"][0]
     assert form["fields"]["name"]["value"] == "Ada L." and form["fields"]["name"]["status"] == "corrected" and form["values"]["name"] == "Ada L."
-    assert out["forms"][-1]["extras"] and out["forms"][-1]["doc_index"] == 1                          # the document's facts and tables follow as one more document
+    assert len(out["forms"]) == 1 and not any(f.get("extras") for f in out["forms"])                  # only detected fields: no file statistics or logs as "fields"
     assert export.needs_review({**r, "forms": r["forms"]}, {}) == r["stats"]["needs_review"]
 
 
@@ -191,7 +192,7 @@ def test_the_three_output_files_hold_the_documents_content(tmp_path):
     table_key = next(k for k in fj["forms"][0]["tables"] if k.startswith("table_"))
     assert fj["forms"][0]["tables"][table_key][0]["Cost"]["value"] == "$20"
     assert fj["forms"][0]["tables"]["tracked_changes"][0]["Type"]["value"] == "Replaced"
-    assert fj["forms"][0]["fields"]["insertions"]["value"] == 1
+    assert "insertions" not in fj["forms"][0]["fields"] and r["stats"]["revisions"]["insertions"] == 1          # a count is a statistic, kept in stats, not a field
 
 
 # ---- pictures ------------------------------------------------------------------------------------------------------------------------
@@ -213,3 +214,22 @@ def test_a_picture_in_a_format_a_model_cannot_be_shown_is_listed_but_not_readabl
     from tests.make_docx import picture
     r = extract.process(write(tmp_path / "p.docx", para(picture("rIdA", "vector")), images={"rIdA": ("drawing.emf", b"\x01\x00\x00\x00 not an image")}), name="p")
     assert r["images"][0]["readable"] is False and r["images"][0]["width"] is None
+
+
+def test_a_line_of_check_boxes_is_one_choice_not_loose_check_boxes(tmp_path):
+    body = (para(run("Name: "), sdt("text", "Ada", alias="Name")) + para(run("Plan:  ☐ Bronze   ☒ Gold"))
+            + para(run("Add dental?  ☒ Yes   ☐ No")) + para(run("Add vision?  ☐ Yes   ☒ No")))
+    f = fields(read(tmp_path, body))
+    assert [c["label"] for c in f.values()] == ["Name", "Plan", "Add dental?", "Add vision?"]
+    assert (f["plan"]["value"], f["plan"]["type"], f["plan"]["options"]) == ("Gold", "enum", ["Bronze", "Gold"])
+    assert f["add_dental"]["value"] == "Yes" and f["add_vision"]["value"] == "No"
+
+
+def test_definitions_are_not_fields_but_short_lone_answers_and_shared_blank_lines_are(tmp_path):
+    body = (para(run("Name: "), sdt("text", "Ada", alias="Name"))
+            + para(run("Deductible: the amount you pay before the plan pays.")) + para(run("Copay: a fixed amount you pay for a service."))
+            + para(run("Effective date: 01/01/2027"))
+            + para(run("Received by: ______   Entered by: ______")))
+    f = fields(read(tmp_path, body))
+    assert list(f) == ["name", "effective_date", "received_by", "entered_by"]
+    assert f["effective_date"]["value"] == "01/01/2027" and f["received_by"]["status"] == "empty" and f["entered_by"]["status"] == "empty"

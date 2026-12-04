@@ -330,14 +330,10 @@ def fields_json(ex_id: str, filename: str, result: Dict[str, Any]) -> Dict[str, 
     people = [p["name"] for p in result.get("people", [])]
 
     def facts() -> Dict[str, Dict[str, Any]]:
+        # the file's own properties only: counts, change totals, reviewers, plan tags and the reading check are statistics ABOUT the file, not values in it
+        # (they are in the Details panel and document.json)
         rows = [("title", d.get("title")), ("subject", d.get("subject")), ("author", d.get("creator")), ("last_modified_by", d.get("last_modified_by")), ("created", d.get("created")),
-                ("modified", d.get("modified")), ("revision", d.get("revision")), ("application", d.get("application")), ("word_page_count", d.get("pages")),
-                ("sections", s.get("sections")), ("paragraphs", s.get("paragraphs")), ("tables", s.get("tables")), ("words_final", s.get("words_final")),
-                ("words_original", s.get("words_original")), ("insertions", rev.get("insertions")), ("deletions", rev.get("deletions")), ("moves", rev.get("moves")),
-                ("formatting_changes", rev.get("format")), ("paragraph_break_changes", rev.get("paragraph_marks")), ("table_row_changes", rev.get("rows")),
-                ("changes_in_table_of_contents", rev.get("in_contents")), ("comment_threads", com.get("threads")), ("open_comment_threads", com.get("open")),
-                ("resolved_comment_threads", com.get("resolved")), ("reviewers", people), ("plan_tags", [t["tag"] for t in result.get("variant_tags", [])]),
-                ("placeholders", [p["text"] for p in result.get("placeholders", [])]), ("reading_check_passed", (result.get("audit") or {}).get("ok"))]
+                ("modified", d.get("modified")), ("revision", d.get("revision")), ("application", d.get("application"))]
         return {k: _cell(v, 1, k.replace("_", " ")) for k, v in rows if v is not None}
 
     fields = facts()
